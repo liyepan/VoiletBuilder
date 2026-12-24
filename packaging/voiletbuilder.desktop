@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=VoiletBuilder
+GenericName=C Language IDE
+Comment=Native C Language IDE built with Rust and GPUI Kit
+Exec=voiletbuilder %F
+Icon=voiletbuilder
+Terminal=false
+Categories=Development;IDE;
+Keywords=c;ide;compiler;gcc;clang;cmake;makefile;gdb;clangd;gpui;
+StartupWMClass=voiletbuilder
