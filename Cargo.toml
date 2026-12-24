@@ -1,8 +1,8 @@
 [package]
 name = "voiletbuilder"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
-description = "VoiletBuilder - Native C Language IDE powered by Rust & GPUI Kit"
+description = "VoiletBuilder - Native C Language IDE powered by Rust & GPUI Kit (Material Design 3)"
 license = "MIT"
 repository = "https://git.linuxacme.com/liyepan/VoiletBuilder"
 

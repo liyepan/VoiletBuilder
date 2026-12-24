@@ -10,20 +10,17 @@ use crate::project::{
     create_project_template, delete_entry, detect_project_kind, language_for_path, rename_entry,
 };
 use crate::terminal::PtyTerminal;
+use crate::theme::{M3ButtonKind, M3Palette, apply_m3_theme, m3_badge, m3_button, m3_segment};
 use crate::toolchain::{
     BuildConfig, BuildMode, CompilerDiagnostic, DetectedToolchain, DiagSeverity,
     parse_diagnostic_line, plan_build, plan_clean,
 };
-use gpui_kit::component::button::{Button, ButtonVariants};
-use gpui_kit::component::dock::{
-    DockArea, DockLayout, DockPlacement, DockSkin,
-};
+use gpui_kit::component::dock::{DockArea, DockLayout, DockPlacement, DockSkin};
 use gpui_kit::component::input::{
     EditorState, InputEvent, LineDecoration, LineDecorationCollection, LineDecorationProvider,
     Position,
 };
-use gpui_kit::component::theme::{ActiveTheme, Theme, ThemeMode};
-use gpui_kit::component::Sizable;
+use gpui_kit::component::theme::ThemeMode;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use parking_lot::Mutex;
@@ -94,12 +91,9 @@ pub struct OpenTab {
     pub _subscription: Subscription,
 }
 
-/// Shared debugger visual state read by editor LineDecorationProvider on every paint.
 #[derive(Default)]
 pub struct DebugVisuals {
-    /// file -> set of 1-based line numbers
     pub breakpoints: HashMap<PathBuf, BTreeSet<usize>>,
-    /// Currently paused (file, 1-based line)
     pub active_stop: Option<(PathBuf, usize)>,
 }
 
@@ -125,10 +119,10 @@ impl LineDecorationProvider for EditorDebugLineProvider {
             if has_bp || is_active {
                 let mut deco = LineDecoration::new(row);
                 if has_bp {
-                    deco = deco.with_gutter_icon("icons/circle-dot.svg", hsla(0.0, 0.85, 0.58, 1.0));
+                    deco = deco.with_gutter_icon("icons/circle-dot.svg", hsla(0.0, 0.85, 0.62, 1.0));
                 }
                 if is_active {
-                    deco = deco.with_background(hsla(0.13, 0.90, 0.50, 0.22));
+                    deco = deco.with_background(hsla(0.13, 0.90, 0.52, 0.24));
                 }
                 out.push(deco);
             }
@@ -160,6 +154,7 @@ pub struct IdeState {
 
     pub lsp: Option<Arc<ClangdClient>>,
     pub lsp_status: String,
+    pub lsp_connected: bool,
     pub last_lsp_diag_rev: i64,
 
     pub debug_visuals: Arc<Mutex<DebugVisuals>>,
@@ -178,12 +173,16 @@ pub struct IdeState {
 }
 
 impl IdeState {
+    pub fn palette(&self) -> M3Palette {
+        M3Palette::for_mode(self.is_dark)
+    }
+
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let toolchain = DetectedToolchain::detect();
         let lsp_status = if toolchain.clangd.is_some() {
             "clangd 就绪（待打开目录）".to_string()
         } else {
-            "未安装 clangd（基础高亮模式）".to_string()
+            "未安装 clangd（高亮模式）".to_string()
         };
 
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
@@ -205,6 +204,7 @@ impl IdeState {
             compiler_diagnostics: Arc::new(Mutex::new(Vec::new())),
             lsp: None,
             lsp_status,
+            lsp_connected: false,
             last_lsp_diag_rev: 0,
             debug_visuals: Arc::new(Mutex::new(DebugVisuals::default())),
             gdb: None,
@@ -215,11 +215,10 @@ impl IdeState {
             gdb_console: Vec::new(),
             terminal,
             last_term_rev: 0,
-            status_message: "欢迎使用 VoiletBuilder — 打开或新建 C 项目开始开发".to_string(),
+            status_message: "欢迎使用 VoiletBuilder — 打开目录或新建 C 项目开始开发".to_string(),
             is_dark: true,
         };
 
-        // Start a lightweight background polling task for build output, PTY, LSP diagnostics, and GDB events.
         cx.spawn_in(window, async move |this, cx| {
             loop {
                 smol::Timer::after(Duration::from_millis(80)).await;
@@ -233,7 +232,6 @@ impl IdeState {
         })
         .detach();
 
-        // If user passed a directory or file as CLI arg, open it automatically.
         if let Some(arg) = std::env::args().nth(1) {
             let p = PathBuf::from(arg);
             if p.is_dir() {
@@ -252,7 +250,6 @@ impl IdeState {
     fn poll_background(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut changed = false;
 
-        // 1. Poll terminal revision
         if let Some(term) = &self.terminal {
             let rev = term.revision.load(Ordering::Relaxed);
             if rev != self.last_term_rev {
@@ -261,7 +258,6 @@ impl IdeState {
             }
         }
 
-        // 2. Poll LSP diagnostics
         if let Some(lsp) = &self.lsp {
             let rev = lsp.diag_revision.load(Ordering::Relaxed);
             if rev != self.last_lsp_diag_rev {
@@ -271,7 +267,6 @@ impl IdeState {
             }
         }
 
-        // 3. Poll GDB events
         if let Some(gdb) = &self.gdb {
             let events = gdb.drain_events();
             let mut should_refresh = false;
@@ -331,7 +326,6 @@ impl IdeState {
             }
         }
 
-        // 4. Refresh while build is running so streaming logs appear live
         if self.build_running.load(Ordering::Relaxed) {
             changed = true;
         }
@@ -356,15 +350,16 @@ impl IdeState {
         }
         self.refresh_tree();
 
-        // Restart clangd for new workspace
         if let Some(old) = self.lsp.take() {
             old.shutdown();
         }
+        self.lsp_connected = false;
         if let Some(clangd_bin) = self.toolchain.clangd.clone() {
             match ClangdClient::start(&clangd_bin, &root) {
                 Ok(client) => {
                     self.lsp = Some(client);
                     self.lsp_status = "clangd 已连接".to_string();
+                    self.lsp_connected = true;
                 }
                 Err(err) => {
                     self.lsp_status = format!("clangd 启动失败: {err}");
@@ -372,7 +367,6 @@ impl IdeState {
             }
         }
 
-        // Restart integrated terminal in workspace root
         if let Ok(term) = PtyTerminal::spawn(&root) {
             self.terminal = Some(Arc::new(term));
             self.last_term_rev = 0;
@@ -383,6 +377,24 @@ impl IdeState {
             root.display(),
             self.project_kind.label()
         );
+        cx.notify();
+    }
+
+    pub fn restart_terminal(&mut self, cx: &mut Context<Self>) {
+        let cwd = self
+            .workspace_root
+            .clone()
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+        match PtyTerminal::spawn(&cwd) {
+            Ok(term) => {
+                self.terminal = Some(Arc::new(term));
+                self.last_term_rev = 0;
+                self.status_message = format!("终端已重启 ({})", cwd.display());
+            }
+            Err(err) => {
+                self.status_message = format!("重启终端失败: {err}");
+            }
+        }
         cx.notify();
     }
 
@@ -530,19 +542,30 @@ impl IdeState {
                 self.active_tab = Some(active - 1);
             }
         }
+        self.status_message = format!("已关闭标签: {}", removed.title);
         cx.notify();
     }
 
     pub fn save_active_file(&mut self, cx: &mut Context<Self>) {
-        let Some(idx) = self.active_tab else { return };
+        let Some(idx) = self.active_tab else {
+            self.status_message = "当前没有打开的文件可保存".to_string();
+            cx.notify();
+            return;
+        };
         self.save_tab(idx, cx);
     }
 
     pub fn save_all_files(&mut self, cx: &mut Context<Self>) {
+        let mut saved = 0usize;
         for idx in 0..self.tabs.len() {
             if self.tabs[idx].dirty {
                 self.save_tab(idx, cx);
+                saved += 1;
             }
+        }
+        if saved > 0 {
+            self.status_message = format!("已保存 {saved} 个文件");
+            cx.notify();
         }
     }
 
@@ -585,6 +608,7 @@ impl IdeState {
                     };
                     tab.editor.update(cx, |st, cx| {
                         st.set_cursor_position(pos, window, cx);
+                        st.focus(window, cx);
                     });
                 }
             }
@@ -592,7 +616,11 @@ impl IdeState {
     }
 
     pub fn toggle_breakpoint_at_cursor(&mut self, cx: &mut Context<Self>) {
-        let Some(idx) = self.active_tab else { return };
+        let Some(idx) = self.active_tab else {
+            self.status_message = "请先打开一个 C 源文件再设置断点".to_string();
+            cx.notify();
+            return;
+        };
         let Some(tab) = self.tabs.get(idx) else { return };
         let line = tab.editor.read(cx).cursor_position().line as usize + 1;
         let path = tab.path.clone();
@@ -678,13 +706,13 @@ impl IdeState {
     pub fn start_build(&mut self, run_after: bool, cx: &mut Context<Self>) {
         self.save_all_files(cx);
         let Some(root) = self.workspace_root.clone() else {
-            self.status_message = "请先打开一个项目目录".to_string();
+            self.status_message = "请先点击「打开目录」或新建一个 C 项目".to_string();
             cx.notify();
             return;
         };
 
         if self.build_running.load(Ordering::Relaxed) {
-            self.status_message = "已有构建或运行任务正在执行".to_string();
+            self.status_message = "已有构建或运行任务正在执行，可点击「停止」中止".to_string();
             cx.notify();
             return;
         }
@@ -715,7 +743,11 @@ impl IdeState {
         output.lock().clear();
         comp_diags.lock().clear();
         running.store(true, Ordering::Relaxed);
-        self.status_message = "正在构建...".to_string();
+        self.status_message = if run_after {
+            "正在构建并准备运行...".to_string()
+        } else {
+            "正在构建项目...".to_string()
+        };
 
         thread::spawn(move || {
             if let Some(parent) = plan.output_binary.parent() {
@@ -787,10 +819,7 @@ impl IdeState {
                         let _ = t_out.join();
                         let _ = t_err.join();
 
-                        let status = child_slot
-                            .lock()
-                            .take()
-                            .and_then(|mut c| c.wait().ok());
+                        let status = child_slot.lock().take().and_then(|mut c| c.wait().ok());
                         let code = status.and_then(|s| s.code()).unwrap_or(-1);
                         if code != 0 {
                             build_ok = false;
@@ -899,31 +928,13 @@ impl IdeState {
     }
 
     pub fn run_only(&mut self, cx: &mut Context<Self>) {
-        let Some(root) = self.workspace_root.clone() else {
-            self.status_message = "请先打开一个项目目录".to_string();
-            cx.notify();
-            return;
-        };
-        let active_file = self
-            .active_tab
-            .and_then(|i| self.tabs.get(i))
-            .map(|t| t.path.clone());
-        let plan = plan_build(
-            &root,
-            self.project_kind,
-            active_file.as_deref(),
-            &self.build_config,
-            &self.toolchain,
-        );
-        if !plan.output_binary.is_file() {
-            self.start_build(true, cx);
-            return;
-        }
         self.start_build(true, cx);
     }
 
     pub fn clean_project(&mut self, cx: &mut Context<Self>) {
         let Some(root) = self.workspace_root.clone() else {
+            self.status_message = "请先打开一个项目目录".to_string();
+            cx.notify();
             return;
         };
         let (prog, args) = plan_clean(&root, self.project_kind, &self.toolchain);
@@ -935,10 +946,7 @@ impl IdeState {
         });
         match Command::new(&prog).args(&args).current_dir(&root).output() {
             Ok(res) => {
-                let text = format!(
-                    "[清理完成，退出码: {}]",
-                    res.status.code().unwrap_or(-1)
-                );
+                let text = format!("[清理完成，退出码: {}]", res.status.code().unwrap_or(-1));
                 output.lock().push(OutputLine {
                     text,
                     diagnostic: None,
@@ -974,14 +982,16 @@ impl IdeState {
 
     pub fn start_debug(&mut self, cx: &mut Context<Self>) {
         let Some(gdb_bin) = self.toolchain.gdb.clone() else {
-            self.debug_status = "未检测到 gdb，请先安装 gdb".to_string();
+            self.debug_status = "未检测到 gdb".to_string();
+            self.status_message = "未检测到 gdb，请先安装 gdb".to_string();
             self.gdb_console
                 .push("未检测到 gdb，请先通过系统包管理器安装 gdb。".to_string());
             cx.notify();
             return;
         };
         let Some(root) = self.workspace_root.clone() else {
-            self.debug_status = "请先打开一个 C 项目".to_string();
+            self.debug_status = "请先打开 C 项目".to_string();
+            self.status_message = "请先打开一个 C 项目再启动调试".to_string();
             cx.notify();
             return;
         };
@@ -997,8 +1007,9 @@ impl IdeState {
             &self.toolchain,
         );
         if !plan.output_binary.is_file() {
-            self.debug_status = format!(
-                "未找到可执行文件 {}，请先构建（Debug 模式）",
+            self.debug_status = "未找到可执行文件，请先构建".to_string();
+            self.status_message = format!(
+                "未找到 {}，请先点击「构建 (F7)」",
                 plan.output_binary.display()
             );
             cx.notify();
@@ -1018,9 +1029,11 @@ impl IdeState {
                 self.gdb = Some(session);
                 self.debug_running = true;
                 self.debug_status = "GDB 已启动".to_string();
+                self.status_message = "GDB 调试会话已启动".to_string();
             }
             Err(err) => {
                 self.debug_status = format!("启动 GDB 失败: {err}");
+                self.status_message = format!("启动 GDB 失败: {err}");
                 self.gdb_console.push(format!("{err}"));
             }
         }
@@ -1033,20 +1046,34 @@ impl IdeState {
         }
         self.debug_running = false;
         self.debug_status = "调试已停止".to_string();
+        self.status_message = "GDB 调试已停止".to_string();
         self.debug_visuals.lock().active_stop = None;
         self.stack_frames.clear();
         self.local_vars.clear();
         cx.notify();
     }
 
-    pub fn create_file_in_workspace(&mut self, rel_name: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn create_file_in_workspace(
+        &mut self,
+        rel_name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(root) = self.workspace_root.clone() else {
+            self.status_message = "请先打开工作区目录".to_string();
+            cx.notify();
             return;
         };
         let base = self
             .selected_tree_path
             .as_ref()
-            .map(|p| if p.is_dir() { p.clone() } else { p.parent().unwrap_or(&root).to_path_buf() })
+            .map(|p| {
+                if p.is_dir() {
+                    p.clone()
+                } else {
+                    p.parent().unwrap_or(&root).to_path_buf()
+                }
+            })
             .unwrap_or(root);
         let target = base.join(rel_name.trim());
         match create_file(&target) {
@@ -1064,12 +1091,20 @@ impl IdeState {
 
     pub fn create_folder_in_workspace(&mut self, rel_name: &str, cx: &mut Context<Self>) {
         let Some(root) = self.workspace_root.clone() else {
+            self.status_message = "请先打开工作区目录".to_string();
+            cx.notify();
             return;
         };
         let base = self
             .selected_tree_path
             .as_ref()
-            .map(|p| if p.is_dir() { p.clone() } else { p.parent().unwrap_or(&root).to_path_buf() })
+            .map(|p| {
+                if p.is_dir() {
+                    p.clone()
+                } else {
+                    p.parent().unwrap_or(&root).to_path_buf()
+                }
+            })
             .unwrap_or(root);
         let target = base.join(rel_name.trim());
         match create_folder(&target) {
@@ -1087,6 +1122,8 @@ impl IdeState {
 
     pub fn rename_selected(&mut self, new_name: &str, cx: &mut Context<Self>) {
         let Some(from) = self.selected_tree_path.clone() else {
+            self.status_message = "请先在文件树中选中要重命名的项".to_string();
+            cx.notify();
             return;
         };
         let Some(parent) = from.parent() else { return };
@@ -1116,6 +1153,8 @@ impl IdeState {
 
     pub fn delete_selected(&mut self, cx: &mut Context<Self>) {
         let Some(target) = self.selected_tree_path.clone() else {
+            self.status_message = "请先在文件树中选中要删除的项".to_string();
+            cx.notify();
             return;
         };
         match delete_entry(&target) {
@@ -1141,7 +1180,12 @@ impl IdeState {
         } else {
             ThemeMode::Light
         };
-        Theme::change(mode, Some(window), cx);
+        apply_m3_theme(mode, Some(window), cx);
+        self.status_message = if self.is_dark {
+            "已切换为 Material Design 3 深色主题".to_string()
+        } else {
+            "已切换为 Material Design 3 浅色主题".to_string()
+        };
         cx.notify();
     }
 }
@@ -1175,14 +1219,14 @@ impl IdeWorkspace {
                 window,
                 cx,
             );
-            area.set_dock_size(DockPlacement::Left, px(260.0), window, cx);
+            area.set_dock_size(DockPlacement::Left, px(272.0), window, cx);
             area.set_dock(
                 DockPlacement::Right,
                 DockLayout::tabs().panel(debug),
                 window,
                 cx,
             );
-            area.set_dock_size(DockPlacement::Right, px(320.0), window, cx);
+            area.set_dock_size(DockPlacement::Right, px(336.0), window, cx);
             area.set_dock(
                 DockPlacement::Bottom,
                 DockLayout::tabs()
@@ -1192,7 +1236,7 @@ impl IdeWorkspace {
                 window,
                 cx,
             );
-            area.set_dock_size(DockPlacement::Bottom, px(230.0), window, cx);
+            area.set_dock_size(DockPlacement::Bottom, px(240.0), window, cx);
             area
         });
 
@@ -1203,7 +1247,7 @@ impl IdeWorkspace {
         }
     }
 
-    fn pick_folder_and_open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_folder_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = self.state.clone();
         cx.spawn_in(window, async move |_, cx| {
             let picked = cx
@@ -1220,30 +1264,38 @@ impl IdeWorkspace {
 
     fn render_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let st = self.state.read(cx);
+        let p = st.palette();
         let build_running = st.build_running.load(Ordering::Relaxed);
-        let mode_label = st.build_config.mode.label();
+        let mode = st.build_config.mode;
         let is_dark = st.is_dark;
+        let dirty_count = st.tabs.iter().filter(|t| t.dirty).count();
         let project_name = st
             .workspace_root
             .as_ref()
-            .and_then(|p| p.file_name())
+            .and_then(|d| d.file_name())
             .and_then(|n| n.to_str())
             .unwrap_or("未打开工作区")
             .to_string();
         let kind_label = st.project_kind.label();
-
         let state_ref = self.state.clone();
 
+        let save_label = if dirty_count > 0 {
+            format!("保存 ({dirty_count})")
+        } else {
+            "保存".to_string()
+        };
+
         div()
-            .h(px(42.0))
+            .h(px(52.0))
             .w_full()
             .px_3()
             .flex()
             .items_center()
             .justify_between()
-            .bg(cx.theme().title_bar)
+            .bg(p.surface_container)
             .border_b_1()
-            .border_color(cx.theme().border)
+            .border_color(p.outline_variant)
+            // Left group: Brand + Workspace chip + File actions
             .child(
                 div()
                     .flex()
@@ -1251,157 +1303,204 @@ impl IdeWorkspace {
                     .gap_2()
                     .child(
                         div()
-                            .text_sm()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(cx.theme().foreground)
-                            .child("VoiletBuilder"),
+                            .px_2p5()
+                            .py_1()
+                            .rounded_full()
+                            .bg(p.primary_container)
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(div().size(px(8.0)).rounded_full().bg(p.primary))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(p.on_primary_container)
+                                    .child("VoiletBuilder"),
+                            ),
                     )
-                    .child(
-                        div()
-                            .text_xs()
-                            .px_2()
-                            .py_0p5()
-                            .rounded_sm()
-                            .bg(cx.theme().secondary)
-                            .text_color(cx.theme().muted_foreground)
-                            .child(format!("{project_name} · {kind_label}")),
-                    )
-                    .child(
-                        Button::new("tb-open")
-                            .ghost()
-                            .xsmall()
-                            .label("打开目录")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.pick_folder_and_open(window, cx);
-                            })),
-                    )
-                    .child(
-                        Button::new("tb-save")
-                            .ghost()
-                            .xsmall()
-                            .label("保存 (Ctrl+S)")
-                            .on_click({
-                                let state_ref = state_ref.clone();
-                                move |_, _, cx| {
-                                    state_ref.update(cx, |s, cx| s.save_active_file(cx));
-                                }
-                            }),
-                    ),
+                    .child(m3_badge(
+                        format!("{project_name} · {kind_label}"),
+                        p.surface_container_high,
+                        p.on_surface_variant,
+                    ))
+                    .child(m3_button(
+                        "tb-open",
+                        "打开目录",
+                        M3ButtonKind::FilledTonal,
+                        &p,
+                        false,
+                        cx.listener(|this, _, window, cx| {
+                            this.open_folder_dialog(window, cx);
+                        }),
+                    ))
+                    .child(m3_button(
+                        "tb-save",
+                        save_label,
+                        if dirty_count > 0 {
+                            M3ButtonKind::FilledTonal
+                        } else {
+                            M3ButtonKind::Outlined
+                        },
+                        &p,
+                        false,
+                        {
+                            let state_ref = state_ref.clone();
+                            move |_, _, cx| {
+                                state_ref.update(cx, |s, cx| s.save_active_file(cx));
+                            }
+                        },
+                    )),
             )
+            // Right group: M3 Segmented Mode + Build/Run/Debug/Stop + Theme
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap_1p5()
+                    .gap_2()
+                    // M3 Segmented Control for Debug / Release
                     .child(
-                        Button::new("tb-mode")
-                            .outline()
-                            .xsmall()
-                            .label(format!("模式: {mode_label}"))
-                            .on_click({
-                                let state_ref = state_ref.clone();
-                                move |_, _, cx| {
-                                    state_ref.update(cx, |s, cx| {
-                                        s.build_config.mode = match s.build_config.mode {
-                                            BuildMode::Debug => BuildMode::Release,
-                                            BuildMode::Release => BuildMode::Debug,
-                                        };
-                                        cx.notify();
-                                    });
-                                }
-                            }),
-                    )
-                    .child(
-                        Button::new("tb-build")
-                            .primary()
-                            .xsmall()
-                            .label("构建 (F7)")
-                            .on_click({
-                                let state_ref = state_ref.clone();
-                                move |_, _, cx| {
-                                    state_ref.update(cx, |s, cx| s.start_build(false, cx));
-                                }
-                            }),
-                    )
-                    .child(
-                        Button::new("tb-run")
-                            .success()
-                            .xsmall()
-                            .label("构建并运行 (F5)")
-                            .on_click({
-                                let state_ref = state_ref.clone();
-                                move |_, _, cx| {
-                                    state_ref.update(cx, |s, cx| s.start_build(true, cx));
-                                }
-                            }),
-                    )
-                    .child(
-                        Button::new("tb-debug")
-                            .info()
-                            .xsmall()
-                            .label("调试 (GDB)")
-                            .on_click({
-                                let state_ref = state_ref.clone();
-                                move |_, _, cx| {
-                                    state_ref.update(cx, |s, cx| s.start_debug(cx));
-                                }
-                            }),
-                    )
-                    .child(
-                        Button::new("tb-clean")
-                            .ghost()
-                            .xsmall()
-                            .label("清理")
-                            .on_click({
-                                let state_ref = state_ref.clone();
-                                move |_, _, cx| {
-                                    state_ref.update(cx, |s, cx| s.clean_project(cx));
-                                }
-                            }),
-                    )
-                    .when(build_running, |d| {
-                        d.child(
-                            Button::new("tb-stop")
-                                .danger()
-                                .xsmall()
-                                .label("停止")
-                                .on_click({
+                        div()
+                            .p_0p5()
+                            .rounded_full()
+                            .bg(p.surface_container_high)
+                            .border_1()
+                            .border_color(p.outline_variant)
+                            .flex()
+                            .items_center()
+                            .gap_0p5()
+                            .child(m3_segment(
+                                "tb-seg-debug",
+                                "Debug",
+                                mode == BuildMode::Debug,
+                                &p,
+                                {
                                     let state_ref = state_ref.clone();
                                     move |_, _, cx| {
-                                        state_ref.update(cx, |s, cx| s.stop_running(cx));
+                                        state_ref.update(cx, |s, cx| {
+                                            s.build_config.mode = BuildMode::Debug;
+                                            s.status_message = "构建模式已切换为 Debug".to_string();
+                                            cx.notify();
+                                        });
                                     }
-                                }),
-                        )
-                    })
-                    .child(
-                        Button::new("tb-bp")
-                            .ghost()
-                            .xsmall()
-                            .label("断点 (F9)")
-                            .on_click({
+                                },
+                            ))
+                            .child(m3_segment(
+                                "tb-seg-release",
+                                "Release",
+                                mode == BuildMode::Release,
+                                &p,
+                                {
+                                    let state_ref = state_ref.clone();
+                                    move |_, _, cx| {
+                                        state_ref.update(cx, |s, cx| {
+                                            s.build_config.mode = BuildMode::Release;
+                                            s.status_message = "构建模式已切换为 Release".to_string();
+                                            cx.notify();
+                                        });
+                                    }
+                                },
+                            )),
+                    )
+                    .child(m3_button(
+                        "tb-build",
+                        "构建 F7",
+                        M3ButtonKind::Filled,
+                        &p,
+                        false,
+                        {
+                            let state_ref = state_ref.clone();
+                            move |_, _, cx| {
+                                state_ref.update(cx, |s, cx| s.start_build(false, cx));
+                            }
+                        },
+                    ))
+                    .child(m3_button(
+                        "tb-run",
+                        "运行 F5",
+                        M3ButtonKind::Success,
+                        &p,
+                        false,
+                        {
+                            let state_ref = state_ref.clone();
+                            move |_, _, cx| {
+                                state_ref.update(cx, |s, cx| s.start_build(true, cx));
+                            }
+                        },
+                    ))
+                    .child(m3_button(
+                        "tb-debug",
+                        "调试",
+                        M3ButtonKind::Info,
+                        &p,
+                        false,
+                        {
+                            let state_ref = state_ref.clone();
+                            move |_, _, cx| {
+                                state_ref.update(cx, |s, cx| s.start_debug(cx));
+                            }
+                        },
+                    ))
+                    .when(build_running, |d| {
+                        d.child(m3_button(
+                            "tb-stop",
+                            "停止",
+                            M3ButtonKind::Danger,
+                            &p,
+                            false,
+                            {
                                 let state_ref = state_ref.clone();
                                 move |_, _, cx| {
-                                    state_ref.update(cx, |s, cx| s.toggle_breakpoint_at_cursor(cx));
+                                    state_ref.update(cx, |s, cx| s.stop_running(cx));
                                 }
-                            }),
-                    )
-                    .child(
-                        Button::new("tb-theme")
-                            .ghost()
-                            .xsmall()
-                            .label(if is_dark { "浅色主题" } else { "深色主题" })
-                            .on_click({
-                                let state_ref = state_ref.clone();
-                                move |_, window, cx| {
-                                    state_ref.update(cx, |s, cx| s.toggle_theme(window, cx));
-                                }
-                            }),
-                    ),
+                            },
+                        ))
+                    })
+                    .child(m3_button(
+                        "tb-clean",
+                        "清理",
+                        M3ButtonKind::Outlined,
+                        &p,
+                        false,
+                        {
+                            let state_ref = state_ref.clone();
+                            move |_, _, cx| {
+                                state_ref.update(cx, |s, cx| s.clean_project(cx));
+                            }
+                        },
+                    ))
+                    .child(m3_button(
+                        "tb-bp",
+                        "断点 F9",
+                        M3ButtonKind::FilledTonal,
+                        &p,
+                        false,
+                        {
+                            let state_ref = state_ref.clone();
+                            move |_, _, cx| {
+                                state_ref.update(cx, |s, cx| s.toggle_breakpoint_at_cursor(cx));
+                            }
+                        },
+                    ))
+                    .child(m3_button(
+                        "tb-theme",
+                        if is_dark { "☀ 浅色" } else { "☾ 深色" },
+                        M3ButtonKind::Outlined,
+                        &p,
+                        false,
+                        {
+                            let state_ref = state_ref.clone();
+                            move |_, window, cx| {
+                                state_ref.update(cx, |s, cx| s.toggle_theme(window, cx));
+                            }
+                        },
+                    )),
             )
     }
 
     fn render_status_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let st = self.state.read(cx);
+        let p = st.palette();
         let (file_info, cursor_info) = if let Some(idx) = st.active_tab {
             if let Some(tab) = st.tabs.get(idx) {
                 let pos = tab.editor.read(cx).cursor_position();
@@ -1419,33 +1518,61 @@ impl IdeWorkspace {
         let diags = st.all_diagnostics();
         let errors = diags.iter().filter(|d| d.severity == DiagSeverity::Error).count();
         let warns = diags.iter().filter(|d| d.severity == DiagSeverity::Warning).count();
+        let lsp_dot_color = if st.lsp_connected { p.tertiary } else { p.warning };
 
         div()
-            .h(px(26.0))
+            .h(px(28.0))
             .w_full()
             .px_3()
             .flex()
             .items_center()
             .justify_between()
-            .bg(cx.theme().secondary)
+            .bg(p.surface_container_high)
             .border_t_1()
-            .border_color(cx.theme().border)
+            .border_color(p.outline_variant)
             .text_xs()
-            .text_color(cx.theme().muted_foreground)
+            .text_color(p.on_surface_variant)
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap_4()
-                    .child(st.status_message.clone())
-                    .child(format!("错误: {errors}  警告: {warns}"))
-                    .child(format!("LSP: {}", st.lsp_status)),
+                    .gap_3()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(p.on_surface)
+                            .child(st.status_message.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(m3_badge(
+                                format!("错误 {errors}"),
+                                if errors > 0 { p.error_container } else { p.surface_container },
+                                if errors > 0 { p.on_error_container } else { p.on_surface_variant },
+                            ))
+                            .child(m3_badge(
+                                format!("警告 {warns}"),
+                                if warns > 0 { p.warning_container } else { p.surface_container },
+                                if warns > 0 { p.on_warning_container } else { p.on_surface_variant },
+                            )),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(div().size(px(7.0)).rounded_full().bg(lsp_dot_color))
+                            .child(st.lsp_status.clone()),
+                    ),
             )
             .child(
                 div()
                     .flex()
                     .items_center()
-                    .gap_4()
+                    .gap_3()
                     .child(file_info)
                     .child(cursor_info)
                     .child("UTF-8")
@@ -1463,13 +1590,14 @@ impl Focusable for IdeWorkspace {
 impl Render for IdeWorkspace {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.state.clone();
+        let p = self.state.read(cx).palette();
         div()
             .track_focus(&self.focus_handle)
             .size_full()
             .flex()
             .flex_col()
-            .bg(cx.theme().background)
-            .text_color(cx.theme().foreground)
+            .bg(p.surface)
+            .text_color(p.on_surface)
             .on_action({
                 let state = state.clone();
                 move |_: &SaveFile, _, cx| {
@@ -1549,7 +1677,7 @@ impl Render for IdeWorkspace {
                 }
             })
             .on_action(cx.listener(|this, _: &OpenFolder, window, cx| {
-                this.pick_folder_and_open(window, cx);
+                this.open_folder_dialog(window, cx);
             }))
             .child(self.render_toolbar(cx))
             .child(div().flex_1().min_h_0().w_full().child(self.dock_area.clone()))

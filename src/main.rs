@@ -2,10 +2,11 @@ mod debugger;
 mod lsp;
 mod project;
 mod terminal;
+mod theme;
 mod toolchain;
 mod ui;
 
-use gpui_kit::component::theme::{Theme, ThemeMode};
+use gpui_kit::component::theme::ThemeMode;
 use gpui_kit::*;
 
 fn main() {
@@ -13,7 +14,7 @@ fn main() {
         .with_assets(gpui_kit::assets::AllAssets)
         .run(|cx| {
             gpui_kit::init(cx);
-            Theme::change(ThemeMode::Dark, None, cx);
+            theme::apply_m3_theme(ThemeMode::Dark, None, cx);
             ui::register_keybindings(cx);
 
             let bounds = Bounds::centered(None, size(px(1440.0), px(900.0)), cx);

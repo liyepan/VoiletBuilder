@@ -1,9 +1,8 @@
+use crate::theme::{M3ButtonKind, m3_badge, m3_button};
 use crate::toolchain::DiagSeverity;
 use crate::ui::IdeState;
-use gpui_kit::component::button::{Button, ButtonVariants};
 use gpui_kit::component::dock::{BasePanel, Panel, PanelEvent};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::theme::ActiveTheme;
 use gpui_kit::component::Sizable;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -50,43 +49,67 @@ impl Panel for BuildOutputPanel {
 
 impl Render for BuildOutputPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let lines = self.state.read(cx).build_output.lock().clone();
+        let st = self.state.read(cx);
+        let p = st.palette();
+        let lines = st.build_output.lock().clone();
         let state_ref = self.state.clone();
 
         div()
             .size_full()
             .flex()
             .flex_col()
-            .bg(cx.theme().background)
+            .bg(p.surface_container_lowest)
             .child(
                 div()
-                    .px_2()
-                    .py_1()
+                    .px_3()
+                    .py_1p5()
                     .flex()
                     .items_center()
                     .justify_between()
+                    .bg(p.surface_container_low)
                     .border_b_1()
-                    .border_color(cx.theme().border)
+                    .border_color(p.outline_variant)
                     .child(
                         div()
                             .text_xs()
-                            .text_color(cx.theme().muted_foreground)
-                            .child("点击编译错误/警告行可直接跳转源码"),
+                            .text_color(p.on_surface_variant)
+                            .child("点击编译错误或警告行可直接跳转至源码位置"),
                     )
                     .child(
-                        Button::new("clear-build-out")
-                            .ghost()
-                            .xsmall()
-                            .label("清空")
-                            .on_click({
-                                let state_ref = state_ref.clone();
-                                move |_, _, cx| {
-                                    state_ref.update(cx, |s, cx| {
-                                        s.build_output.lock().clear();
-                                        cx.notify();
-                                    });
-                                }
-                            }),
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(m3_button(
+                                "out-build-now",
+                                "立即构建",
+                                M3ButtonKind::FilledTonal,
+                                &p,
+                                false,
+                                {
+                                    let state_ref = state_ref.clone();
+                                    move |_, _, cx| {
+                                        state_ref.update(cx, |s, cx| s.start_build(false, cx));
+                                    }
+                                },
+                            ))
+                            .child(m3_button(
+                                "clear-build-out",
+                                "清空输出",
+                                M3ButtonKind::Outlined,
+                                &p,
+                                false,
+                                {
+                                    let state_ref = state_ref.clone();
+                                    move |_, _, cx| {
+                                        state_ref.update(cx, |s, cx| {
+                                            s.build_output.lock().clear();
+                                            s.status_message = "构建输出已清空".to_string();
+                                            cx.notify();
+                                        });
+                                    }
+                                },
+                            )),
                     ),
             )
             .child(
@@ -95,7 +118,7 @@ impl Render for BuildOutputPanel {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .p_2()
+                    .p_2p5()
                     .font_family("monospace")
                     .text_xs()
                     .children(lines.into_iter().enumerate().map(|(ix, line)| {
@@ -103,20 +126,22 @@ impl Render for BuildOutputPanel {
                         let is_clickable = diag.is_some();
                         let st_click = state_ref.clone();
                         let color = if line.is_error {
-                            cx.theme().danger
+                            p.error
                         } else if diag.is_some() {
-                            cx.theme().warning
+                            p.warning
                         } else {
-                            cx.theme().foreground
+                            p.on_surface
                         };
                         div()
                             .id(("build-line", ix))
                             .w_full()
+                            .px_2()
                             .py_0p5()
+                            .rounded_md()
                             .text_color(color)
                             .when(is_clickable, |el| {
                                 el.cursor_pointer()
-                                    .hover(|h| h.bg(cx.theme().secondary))
+                                    .hover(|h| h.bg(p.surface_container_high))
                                     .on_click(move |_, window, cx| {
                                         if let Some(d) = &diag {
                                             st_click.update(cx, |s, cx| {
@@ -176,31 +201,33 @@ impl Panel for ProblemsPanel {
 
 impl Render for ProblemsPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let diags = self.state.read(cx).all_diagnostics();
+        let st = self.state.read(cx);
+        let p = st.palette();
+        let diags = st.all_diagnostics();
         let state_ref = self.state.clone();
 
         div()
             .id("problems-scroll")
             .size_full()
             .overflow_y_scroll()
-            .p_2()
-            .bg(cx.theme().background)
+            .p_3()
+            .bg(p.surface_container_lowest)
             .child(if diags.is_empty() {
                 div()
                     .text_xs()
-                    .text_color(cx.theme().muted_foreground)
+                    .text_color(p.on_surface_variant)
                     .child("当前没有诊断错误或警告。")
             } else {
                 div()
                     .flex()
                     .flex_col()
-                    .gap_1()
+                    .gap_1p5()
                     .children(diags.into_iter().enumerate().map(|(ix, d)| {
                         let st_click = state_ref.clone();
-                        let sev_color = match d.severity {
-                            DiagSeverity::Error => cx.theme().danger,
-                            DiagSeverity::Warning => cx.theme().warning,
-                            DiagSeverity::Note => cx.theme().info,
+                        let (badge_bg, badge_fg) = match d.severity {
+                            DiagSeverity::Error => (p.error_container, p.on_error_container),
+                            DiagSeverity::Warning => (p.warning_container, p.on_warning_container),
+                            DiagSeverity::Note => (p.info_container, p.on_info_container),
                         };
                         let file_name = d
                             .file
@@ -214,37 +241,30 @@ impl Render for ProblemsPanel {
 
                         div()
                             .id(("prob-row", ix))
-                            .px_2()
-                            .py_1()
-                            .rounded_sm()
+                            .px_3()
+                            .py_1p5()
+                            .rounded_lg()
+                            .bg(p.surface_container_low)
                             .flex()
                             .items_center()
-                            .gap_2()
+                            .gap_2p5()
                             .text_xs()
                             .cursor_pointer()
-                            .hover(|h| h.bg(cx.theme().secondary))
+                            .hover(|h| h.bg(p.surface_container_high))
                             .on_click(move |_, window, cx| {
                                 st_click.update(cx, |s, cx| {
                                     s.jump_to_location(&file_jump, line, col, window, cx);
                                 });
                             })
+                            .child(m3_badge(d.severity.label(), badge_bg, badge_fg))
                             .child(
                                 div()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(sev_color)
-                                    .child(format!("[{}]", d.severity.label())),
-                            )
-                            .child(
-                                div()
-                                    .text_color(cx.theme().muted_foreground)
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(p.primary)
                                     .child(format!("{file_name}:{line}:{col}")),
                             )
-                            .child(div().flex_1().child(d.message))
-                            .child(
-                                div()
-                                    .text_color(cx.theme().muted_foreground)
-                                    .child(d.source),
-                            )
+                            .child(div().flex_1().text_color(p.on_surface).child(d.message))
+                            .child(m3_badge(d.source, p.surface_container_high, p.on_surface_variant))
                     }))
             })
     }
@@ -263,16 +283,12 @@ impl TerminalPanel {
     pub fn new(state: Entity<IdeState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
         let cmd_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("输入 Shell 命令并回车（如 gcc --version, make, ./build/app）...")
+            InputState::new(window, cx)
+                .placeholder("输入 Shell 命令并回车或点运行（如 gcc --version, make, ./build/app）...")
         });
-        let sub = cx.subscribe_in(&cmd_input, window, |this, input, event: &InputEvent, window, cx| {
+        let sub = cx.subscribe_in(&cmd_input, window, |this, _, event: &InputEvent, window, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
-                let cmd = input.read(cx).value().to_string();
-                if let Some(term) = this.state.read(cx).terminal.clone() {
-                    let _ = term.write_line(&cmd);
-                }
-                input.update(cx, |st, cx| st.set_value("", window, cx));
-                cx.notify();
+                this.run_command(window, cx);
             }
         });
 
@@ -282,6 +298,16 @@ impl TerminalPanel {
             cmd_input,
             _sub: sub,
         }
+    }
+
+    fn run_command(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let cmd = self.cmd_input.read(cx).value().to_string();
+        if let Some(term) = self.state.read(cx).terminal.clone() {
+            let _ = term.write_line(&cmd);
+        }
+        self.cmd_input
+            .update(cx, |st, cx| st.set_value("", window, cx));
+        cx.notify();
     }
 }
 
@@ -310,9 +336,9 @@ impl Panel for TerminalPanel {
 
 impl Render for TerminalPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let term_text = self
-            .state
-            .read(cx)
+        let st = self.state.read(cx);
+        let p = st.palette();
+        let term_text = st
             .terminal
             .as_ref()
             .map(|t| t.snapshot())
@@ -323,46 +349,72 @@ impl Render for TerminalPanel {
             .size_full()
             .flex()
             .flex_col()
-            .bg(cx.theme().background)
+            .bg(p.surface_container_lowest)
             .child(
                 div()
-                    .px_2()
-                    .py_1()
+                    .px_3()
+                    .py_1p5()
                     .flex()
                     .items_center()
                     .gap_2()
+                    .bg(p.surface_container_low)
                     .border_b_1()
-                    .border_color(cx.theme().border)
-                    .child(div().flex_1().child(Input::new(&self.cmd_input).xsmall()))
-                    .child(
-                        Button::new("term-ctrlc")
-                            .ghost()
-                            .xsmall()
-                            .label("Ctrl+C")
-                            .on_click({
-                                let state_ref = state_ref.clone();
-                                move |_, _, cx| {
-                                    if let Some(t) = state_ref.read(cx).terminal.clone() {
-                                        let _ = t.send_ctrl_c();
-                                    }
+                    .border_color(p.outline_variant)
+                    .child(div().flex_1().child(Input::new(&self.cmd_input).small()))
+                    .child(m3_button(
+                        "term-run",
+                        "运行",
+                        M3ButtonKind::FilledTonal,
+                        &p,
+                        false,
+                        cx.listener(|this, _, window, cx| {
+                            this.run_command(window, cx);
+                        }),
+                    ))
+                    .child(m3_button(
+                        "term-ctrlc",
+                        "Ctrl+C",
+                        M3ButtonKind::Outlined,
+                        &p,
+                        false,
+                        {
+                            let state_ref = state_ref.clone();
+                            move |_, _, cx| {
+                                if let Some(t) = state_ref.read(cx).terminal.clone() {
+                                    let _ = t.send_ctrl_c();
                                 }
-                            }),
-                    )
-                    .child(
-                        Button::new("term-clear")
-                            .ghost()
-                            .xsmall()
-                            .label("清屏")
-                            .on_click({
-                                let state_ref = state_ref.clone();
-                                move |_, _, cx| {
-                                    if let Some(t) = state_ref.read(cx).terminal.clone() {
-                                        t.clear();
-                                    }
-                                    state_ref.update(cx, |_, cx| cx.notify());
+                            }
+                        },
+                    ))
+                    .child(m3_button(
+                        "term-clear",
+                        "清屏",
+                        M3ButtonKind::Text,
+                        &p,
+                        false,
+                        {
+                            let state_ref = state_ref.clone();
+                            move |_, _, cx| {
+                                if let Some(t) = state_ref.read(cx).terminal.clone() {
+                                    t.clear();
                                 }
-                            }),
-                    ),
+                                state_ref.update(cx, |_, cx| cx.notify());
+                            }
+                        },
+                    ))
+                    .child(m3_button(
+                        "term-restart",
+                        "重启",
+                        M3ButtonKind::Text,
+                        &p,
+                        false,
+                        {
+                            let state_ref = state_ref.clone();
+                            move |_, _, cx| {
+                                state_ref.update(cx, |s, cx| s.restart_terminal(cx));
+                            }
+                        },
+                    )),
             )
             .child(
                 div()
@@ -370,9 +422,10 @@ impl Render for TerminalPanel {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .p_2()
+                    .p_2p5()
                     .font_family("monospace")
                     .text_xs()
+                    .text_color(p.on_surface)
                     .whitespace_nowrap()
                     .child(term_text),
             )
