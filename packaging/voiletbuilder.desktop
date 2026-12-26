@@ -2,10 +2,10 @@
 Type=Application
 Name=VoiletBuilder
 GenericName=C Language IDE
-Comment=Native C Language IDE built with Rust and GPUI Kit
+Comment=Native C Language IDE built with Kotlin, JetBrains Compose Multiplatform and Material Design 3
 Exec=voiletbuilder %F
 Icon=voiletbuilder
 Terminal=false
 Categories=Development;IDE;
-Keywords=c;ide;compiler;gcc;clang;cmake;makefile;gdb;clangd;gpui;
-StartupWMClass=voiletbuilder
+Keywords=c;ide;compiler;gcc;clang;cmake;makefile;gdb;clangd;compose;kotlin;
+StartupWMClass=com-voilet-builder-MainKt

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build a .rpm from the staged install tree.
+# Build a .rpm from the staged install tree (containing /opt/voiletbuilder and /usr/...).
 #   usage: build-rpm.sh <stage-dir> <version> <arch> <out-dir>
 set -euo pipefail
 
@@ -20,25 +20,30 @@ cat > "$top/SPECS/voiletbuilder.spec" <<EOF
 Name:           voiletbuilder
 Version:        $version
 Release:        1
-Summary:        VoiletBuilder - Native C Language IDE (Rust + GPUI Kit)
+Summary:        VoiletBuilder - C Language IDE (Kotlin + Compose Multiplatform)
 License:        MIT
 URL:            https://git.linuxacme.com/liyepan/VoiletBuilder
 BuildArch:      $arch
-AutoReqProv:    yes
-Recommends:     gcc, clang, gdb, cmake, make, clang-tools-extra, vulkan-loader, libwayland-client, fontconfig, libxkbcommon
+AutoReqProv:    no
+Recommends:     gcc, clang, gdb, cmake, make, ninja-build, clang-tools-extra
+
+%define _build_id_links none
 
 %description
-A native GPU-accelerated C language IDE built with Rust and GPUI Kit,
-with zero WebView dependency. Features Tree-sitter C/C++/CMake/Makefile
-syntax highlighting, clangd LSP integration, GCC/Clang/CMake/Make build
-runner with clickable diagnostics, GDB/MI2 debugger, and integrated PTY terminal.
+A native C language IDE built with Kotlin, JetBrains Compose Multiplatform,
+and official Material Design 3, bundling its own trimmed Java 21 runtime.
+Features C/C++/CMake/Makefile syntax highlighting, clangd LSP integration,
+GCC/Clang/CMake/Make build runner with clickable diagnostics, GDB/MI2
+debugger, and an integrated terminal.
 
 %install
 rm -rf %{buildroot}
 mkdir -p %{buildroot}
+cp -a "$stage"/opt %{buildroot}/opt
 cp -a "$stage"/usr %{buildroot}/usr
 
 %files
+/opt/voiletbuilder
 /usr/bin/voiletbuilder
 /usr/share/applications/voiletbuilder.desktop
 /usr/share/icons/hicolor/256x256/apps/voiletbuilder.png

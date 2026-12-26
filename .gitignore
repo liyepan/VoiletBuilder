@@ -1,5 +1,7 @@
-/target
-/build
-/dist
-*.swp
+.gradle/
+build/
+dist/
+.idea/
+*.iml
 .DS_Store
+out/
