@@ -1,0 +1,42 @@
+[package]
+name = "voiletbuilder"
+version = "0.3.0"
+edition = "2024"
+description = "VoiletBuilder - Native C Language IDE built with Rust and Native Shell"
+license = "MIT"
+repository = "https://git.linuxacme.com/liyepan/VoiletBuilder"
+
+[lib]
+name = "voiletbuilder"
+path = "src/lib.rs"
+
+[[bin]]
+name = "voiletbuilder"
+path = "src/main.rs"
+
+[dependencies]
+nsh-core = "0.11.1"
+nsh-base = "0.11.1"
+portable-pty = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+anyhow = "1"
+parking_lot = "0.12"
+url = "2"
+regex = "1"
+env_logger = "0.11"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+nsh-platform-linux = { version = "0.11.1", default-features = false, features = ["svg", "editor", "term", "highlight"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+nsh-platform-macos = { version = "0.11.1", default-features = false, features = ["svg", "editor", "term", "highlight"] }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+nsh-platform-windows = { version = "0.11.1", default-features = false, features = ["svg", "editor", "term", "highlight"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

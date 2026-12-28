@@ -1,8 +1,8 @@
 name: 构建与发布
 
 # 同步到 GitHub 后，这里编译并打出：
-#   Linux   .deb / .rpm（amd64 / arm64，内置精简 JRE 21）
-#   Windows 便携 .zip + NSIS 安装包（x86_64，内置精简 JRE 21）
+#   Linux   .deb / .rpm（amd64 / arm64，Rust + Native Shell，依赖 GTK 4，不含 WebKitGTK）
+#   Windows 便携 .zip + NSIS 安装包（x86_64）
 #   （macOS arm64 / x86_64 暂缓，后续按需开启）
 #
 # 只有 GitHub 跑 CI（Gitea 仅做源码仓库 + push mirror）。
@@ -25,7 +25,7 @@ jobs:
     name: Linux ${{ matrix.arch }}
     if: ${{ github.server_url == 'https://github.com' }}
     runs-on: ${{ matrix.runs-on }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -42,48 +42,46 @@ jobs:
       - name: 检出代码
         uses: actions/checkout@v4
 
-      - name: 安装打包依赖
+      - name: 安装构建依赖
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends rpm dpkg-dev binutils fakeroot
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config file rpm dpkg-dev \
+            libgtk-4-dev
 
-      - name: 安装 JDK 21 (Temurin)
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "21"
+      - name: 安装 Rust 工具链
+        uses: dtolnay/rust-toolchain@stable
 
-      - name: 配置 Gradle 缓存
-        uses: gradle/actions/setup-gradle@v4
+      - name: 缓存 Cargo 构建
+        uses: Swatinem/rust-cache@v2
 
       - name: 读取版本号
         id: meta
         run: |
-          version=$(sed -n 's/^version[[:space:]]*=[[:space:]]*"\([^"]*\)"/\1/p' build.gradle.kts | head -n1)
+          version=$(sed -n 's/^version[[:space:]]*=[[:space:]]*"\([^"]*\)"/\1/p' Cargo.toml | head -n1)
           if [ -z "$version" ]; then
-            echo "build.gradle.kts 里没有 version" >&2
+            echo "Cargo.toml 里没有 version" >&2
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: 运行单元测试
-        run: ./gradlew test
+        run: cargo test --locked
 
-      - name: 构建自包含发行版并安装到 stage
+      - name: 编译 Release 并安装到 stage
         run: |
-          ./gradlew createDistributable
-          app_dir="build/compose/binaries/main/app/voiletbuilder"
-          if [ ! -d "$app_dir" ]; then
-            echo "未找到 $app_dir" >&2
-            ls -la build/compose/binaries/main/app || true
-            exit 1
-          fi
-          rm -rf build/stage
-          mkdir -p build/stage/opt/voiletbuilder                    build/stage/usr/bin                    build/stage/usr/share/applications                    build/stage/usr/share/icons/hicolor/256x256/apps
-          cp -a "$app_dir"/. build/stage/opt/voiletbuilder/
-          ln -sf /opt/voiletbuilder/bin/voiletbuilder build/stage/usr/bin/voiletbuilder
+          cargo build --release --locked
+          mkdir -p build/stage/usr/bin \
+                   build/stage/usr/share/applications \
+                   build/stage/usr/share/icons/hicolor/256x256/apps
+          install -m 0755 target/release/voiletbuilder build/stage/usr/bin/voiletbuilder
           install -m 0644 packaging/voiletbuilder.desktop build/stage/usr/share/applications/voiletbuilder.desktop
           install -m 0644 packaging/voiletbuilder.png build/stage/usr/share/icons/hicolor/256x256/apps/voiletbuilder.png
+          if ldd target/release/voiletbuilder | grep -qi webkit; then
+            echo "二进制依赖了 WebKitGTK" >&2
+            exit 1
+          fi
+          ldd target/release/voiletbuilder
 
       - name: 打 .deb
         run: ./packaging/build-deb.sh build/stage "${{ steps.meta.outputs.version }}" "${{ matrix.deb_arch }}" dist
@@ -96,6 +94,7 @@ jobs:
           ls -lh dist
           dpkg-deb -I dist/*.deb
           rpm -qpi dist/*.rpm
+          rpm -qpR dist/*.rpm
 
       - name: 上传产物
         uses: actions/upload-artifact@v4
@@ -108,54 +107,52 @@ jobs:
     name: Windows x86_64
     if: ${{ github.server_url == 'https://github.com' }}
     runs-on: windows-2022
-    timeout-minutes: 50
+    timeout-minutes: 60
     steps:
       - name: 检出代码
         uses: actions/checkout@v4
 
-      - name: 安装 JDK 21 (Temurin)
-        uses: actions/setup-java@v4
+      - name: 安装 Rust 工具链
+        uses: dtolnay/rust-toolchain@stable
         with:
-          distribution: temurin
-          java-version: "21"
+          targets: x86_64-pc-windows-msvc
 
-      - name: 配置 Gradle 缓存
-        uses: gradle/actions/setup-gradle@v4
+      - name: 缓存 Cargo 构建
+        uses: Swatinem/rust-cache@v2
 
       - name: 读取版本号
         id: meta
         shell: bash
         run: |
-          version=$(sed -n 's/^version[[:space:]]*=[[:space:]]*"\([^"]*\)"/\1/p' build.gradle.kts | head -n1)
+          version=$(sed -n 's/^version[[:space:]]*=[[:space:]]*"\([^"]*\)"/\1/p' Cargo.toml | head -n1)
           if [ -z "$version" ]; then
-            echo "build.gradle.kts 里没有 version" >&2
+            echo "Cargo.toml 里没有 version" >&2
             exit 1
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "APP_VERSION=$version" >> "$GITHUB_ENV"
 
       - name: 运行单元测试
-        run: .\gradlew.bat test
+        run: cargo test --locked
 
-      - name: 构建自包含 Windows 发行版
-        run: .\gradlew.bat createDistributable
+      - name: 编译 Release
+        run: cargo build --release --locked --target x86_64-pc-windows-msvc
 
       - name: 打包便携 zip 与 NSIS 安装包
         shell: bash
         run: |
           set -euo pipefail
-          app_dir="build/compose/binaries/main/app/voiletbuilder"
-          if [ ! -d "$app_dir" ]; then
-            echo "未找到 $app_dir" >&2
-            ls -la build/compose/binaries/main/app || true
-            exit 1
-          fi
-          mkdir -p dist
+          mkdir -p build/deploy dist
+          cp target/x86_64-pc-windows-msvc/release/voiletbuilder.exe build/deploy/voiletbuilder.exe
 
-          out_zip="$PWD/dist/voiletbuilder-${APP_VERSION}-windows-x86_64-portable.zip"
-          (cd "$app_dir" && 7z a -tzip "$out_zip" .)
+          (cd build/deploy && 7z a -tzip "../../dist/voiletbuilder-${APP_VERSION}-windows-x86_64-portable.zip" .)
 
-          makensis             -DAPP_VERSION="${APP_VERSION}"             -DDEPLOY_DIR="$(cygpath -w "$PWD/$app_dir")"             -DICON_FILE="$(cygpath -w "$PWD/packaging/voiletbuilder.ico")"             -DOUTPUT_FILE="$(cygpath -w "$PWD/dist/voiletbuilder-${APP_VERSION}-windows-x86_64-setup.exe")"             packaging/windows/installer.nsi
+          makensis \
+            -DAPP_VERSION="${APP_VERSION}" \
+            -DDEPLOY_DIR="$(cygpath -w "$PWD/build/deploy")" \
+            -DICON_FILE="$(cygpath -w "$PWD/packaging/voiletbuilder.ico")" \
+            -DOUTPUT_FILE="$(cygpath -w "$PWD/dist/voiletbuilder-${APP_VERSION}-windows-x86_64-setup.exe")" \
+            packaging/windows/installer.nsi
 
           ls -lh dist
 
@@ -180,7 +177,7 @@ jobs:
       - name: 读取版本号
         id: meta
         run: |
-          version=$(sed -n 's/^version[[:space:]]*=[[:space:]]*"\([^"]*\)"/\1/p' build.gradle.kts | head -n1)
+          version=$(sed -n 's/^version[[:space:]]*=[[:space:]]*"\([^"]*\)"/\1/p' Cargo.toml | head -n1)
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: 下载所有产物

@@ -1,4 +1,7 @@
+target/
+.nsh/
 .gradle/
+.kotlin/
 build/
 dist/
 .idea/

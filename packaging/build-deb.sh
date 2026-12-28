@@ -24,11 +24,11 @@ Priority: optional
 Architecture: $arch
 Maintainer: liyepan <liyepan@linuxacme.com>
 Installed-Size: $installed_size
-Depends: libc6, libx11-6, libxext6, libxrender1, libxtst6, libxi6, libfontconfig1, libfreetype6, libgl1
+Depends: libc6, libgtk-4-1 (>= 4.14), libglib2.0-0t64 | libglib2.0-0, libcairo2, libpango-1.0-0, libgdk-pixbuf-2.0-0, libgraphene-1.0-0, libfontconfig1, libfreetype6
 Recommends: gcc, clang, gdb, cmake, make, ninja-build, clangd
-Description: VoiletBuilder - C Language IDE (Kotlin + Compose Multiplatform)
- A native C language IDE built with Kotlin, JetBrains Compose Multiplatform,
- and official Material Design 3, bundling its own trimmed Java 21 runtime.
+Description: VoiletBuilder - C Language IDE (Rust + Native Shell)
+ A native C language IDE written in Rust on Native Shell (GTK 4 backend,
+ no WebView), with a Material Design 3 interface.
  Features C/C++/CMake/Makefile syntax highlighting, clangd LSP integration,
  GCC/Clang/CMake/Make build runner with clickable diagnostics, GDB/MI2
  debugger, and an integrated terminal.

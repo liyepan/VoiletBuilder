@@ -20,18 +20,19 @@ cat > "$top/SPECS/voiletbuilder.spec" <<EOF
 Name:           voiletbuilder
 Version:        $version
 Release:        1
-Summary:        VoiletBuilder - C Language IDE (Kotlin + Compose Multiplatform)
+Summary:        VoiletBuilder - C Language IDE (Rust + Native Shell)
 License:        MIT
 URL:            https://git.linuxacme.com/liyepan/VoiletBuilder
 BuildArch:      $arch
 AutoReqProv:    no
+Requires:       gtk4 >= 4.14
 Recommends:     gcc, clang, gdb, cmake, make, ninja-build, clang-tools-extra
 
 %define _build_id_links none
 
 %description
-A native C language IDE built with Kotlin, JetBrains Compose Multiplatform,
-and official Material Design 3, bundling its own trimmed Java 21 runtime.
+A native C language IDE written in Rust on Native Shell (GTK 4 backend,
+no WebView), with a Material Design 3 interface.
 Features C/C++/CMake/Makefile syntax highlighting, clangd LSP integration,
 GCC/Clang/CMake/Make build runner with clickable diagnostics, GDB/MI2
 debugger, and an integrated terminal.
@@ -39,11 +40,10 @@ debugger, and an integrated terminal.
 %install
 rm -rf %{buildroot}
 mkdir -p %{buildroot}
-cp -a "$stage"/opt %{buildroot}/opt
+if [ -d "$stage"/opt ]; then cp -a "$stage"/opt %{buildroot}/opt; fi
 cp -a "$stage"/usr %{buildroot}/usr
 
 %files
-/opt/voiletbuilder
 /usr/bin/voiletbuilder
 /usr/share/applications/voiletbuilder.desktop
 /usr/share/icons/hicolor/256x256/apps/voiletbuilder.png

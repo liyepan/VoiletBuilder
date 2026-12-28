@@ -1,0 +1,11 @@
+{
+  "name": "VoiletBuilder",
+  "id": "com.voilet.builder",
+  "version": "0.3.0",
+  "build": 1,
+  "rust": ".",
+  "root": "App",
+  "icon": "packaging/voiletbuilder.png",
+  "appearance": "light",
+  "theme": "theme.json"
+}
