@@ -148,13 +148,17 @@ jobs:
           set -euo pipefail
           mkdir -p build/deploy/tools build/deploy/THIRD_PARTY_LICENSES dist
           cp target/x86_64-pc-windows-msvc/release/voiletbuilder.exe build/deploy/voiletbuilder.exe
-          ninja_bin=$(command -v ninja || command -v ninja.exe || true)
-          if [ -z "$ninja_bin" ]; then
-            curl -fsSL -o /tmp/ninja-win.zip https://github.com/ninja-build/ninja/releases/download/v1.12.1/ninja-win.zip
-            7z e -y -o/tmp /tmp/ninja-win.zip ninja.exe
-            ninja_bin=/tmp/ninja.exe
-          fi
-          cp "$ninja_bin" build/deploy/tools/ninja.exe
+          # Always use the official release binary. `command -v ninja` on the
+          # Windows runner can resolve to a Chocolatey shim that breaks once copied.
+          ninja_dir="$RUNNER_TEMP/ninja-win"
+          rm -rf "$ninja_dir"
+          mkdir -p "$ninja_dir"
+          curl -fsSL -o "$ninja_dir/ninja-win.zip" https://github.com/ninja-build/ninja/releases/download/v1.12.1/ninja-win.zip
+          7z e -y -o"$ninja_dir" "$ninja_dir/ninja-win.zip" ninja.exe >/dev/null
+          cp "$ninja_dir/ninja.exe" build/deploy/tools/ninja.exe
+          ninja_version="$(build/deploy/tools/ninja.exe --version | tr -d '\r')"
+          echo "bundled ninja: $ninja_version"
+          test "$ninja_version" = "1.12.1"
           cp packaging/THIRD_PARTY_LICENSES/NINJA-LICENSE.txt build/deploy/THIRD_PARTY_LICENSES/NINJA-LICENSE.txt
 
           (cd build/deploy && 7z a -tzip "../../dist/voiletbuilder-${APP_VERSION}-windows-x86_64-portable.zip" .)

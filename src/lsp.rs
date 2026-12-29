@@ -50,6 +50,7 @@ pub struct ClangdClient {
 impl ClangdClient {
     pub fn start(clangd_bin: &Path, root_dir: &Path, compile_commands_dir: Option<&Path>) -> Result<Arc<Self>> {
         let mut cmd = Command::new(clangd_bin);
+        crate::buildsys::hide_console(&mut cmd);
         cmd.arg("--background-index").arg("--clang-tidy=false");
         if let Some(dir) = compile_commands_dir {
             cmd.arg(format!("--compile-commands-dir={}", dir.display()));

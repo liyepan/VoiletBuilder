@@ -305,7 +305,9 @@ pub fn spawn_steps(
         let mut ok = true;
         for (program, args) in steps {
             let _ = tx.send(BuildMsg::Line(format!("$ {program} {args}", program = program, args = args.join(" "))));
-            let child = Command::new(&program)
+            let mut command = Command::new(&program);
+            crate::buildsys::hide_console(&mut command);
+            let child = command
                 .args(&args)
                 .current_dir(&cwd)
                 .stdin(Stdio::null())

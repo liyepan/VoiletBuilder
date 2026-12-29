@@ -216,7 +216,9 @@ pub fn probe_version(kind: CompilerType, path: &Path) -> Result<String> {
     if !path.is_file() {
         bail!("找不到编译器: {}", path.display());
     }
-    let out = Command::new(path)
+    let mut cmd = Command::new(path);
+    crate::buildsys::hide_console(&mut cmd);
+    let out = cmd
         .arg("--version")
         .output()
         .with_context(|| format!("无法运行 {}", path.display()))?;

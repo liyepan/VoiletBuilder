@@ -219,7 +219,7 @@ fn common_flags(kind: CompilerType, cfg: &BuildConfiguration, root: &Path) -> Fl
 
 fn resolve_under(root: &Path, p: &str) -> String {
     let path = Path::new(p);
-    if path.is_absolute() { p.to_string() } else { root.join(path).to_string_lossy().to_string() }
+    if path.is_absolute() { p.replace('\\', "/") } else { crate::vbproj::slash_path(&root.join(path)) }
 }
 
 fn specific_flags(kind: CompilerType, cfg: &BuildConfiguration, desc: &CompilerDesc, root: &Path) -> Flags {
@@ -285,22 +285,22 @@ fn target_flags(project: &VbProject, entry: &CompilerEntry, cfg: &BuildConfigura
             f.compile.push(if runtime == "static" { "-MT".into() } else { "-MD".into() });
             if !entry.msvc_path.is_empty() {
                 f.compile.push("-isystem".into());
-                f.compile.push(Path::new(&entry.msvc_path).join("include").to_string_lossy().into());
+                f.compile.push(crate::vbproj::slash_path(&Path::new(&entry.msvc_path).join("include")));
                 let lib = if triple.starts_with("i686") { "x86" } else { "x64" };
-                f.link.push(format!("-L{}", Path::new(&entry.msvc_path).join("lib").join(lib).display()));
+                f.link.push(format!("-L{}", crate::vbproj::slash_path(&Path::new(&entry.msvc_path).join("lib").join(lib))));
             }
             if !entry.sdk_path.is_empty() {
                 let sdk = Path::new(&entry.sdk_path);
                 if let Some(inc) = sdk_version_dir(sdk, "Include") {
                     for part in ["ucrt", "um", "shared"] {
                         f.compile.push("-isystem".into());
-                        f.compile.push(inc.join(part).to_string_lossy().into());
+                        f.compile.push(crate::vbproj::slash_path(&inc.join(part)));
                     }
                 }
                 if let Some(lib) = sdk_version_dir(sdk, "Lib") {
                     let a = if triple.starts_with("i686") { "x86" } else { "x64" };
-                    f.link.push(format!("-L{}", lib.join("ucrt").join(a).display()));
-                    f.link.push(format!("-L{}", lib.join("um").join(a).display()));
+                    f.link.push(format!("-L{}", crate::vbproj::slash_path(&lib.join("ucrt").join(a))));
+                    f.link.push(format!("-L{}", crate::vbproj::slash_path(&lib.join("um").join(a))));
                 }
             }
         }
@@ -311,11 +311,11 @@ fn target_flags(project: &VbProject, entry: &CompilerEntry, cfg: &BuildConfigura
             if !entry.mingw_path.is_empty() {
                 let root = Path::new(&entry.mingw_path);
                 f.compile.push("-isystem".into());
-                f.compile.push(root.join("include").to_string_lossy().into());
+                f.compile.push(crate::vbproj::slash_path(&root.join("include")));
                 let t = if triple.starts_with("i686") { "i686-w64-mingw32" } else { "x86_64-w64-mingw32" };
                 if root.join(t).join("include").is_dir() {
                     f.compile.push("-isystem".into());
-                    f.compile.push(root.join(t).join("include").to_string_lossy().into());
+                    f.compile.push(crate::vbproj::slash_path(&root.join(t).join("include")));
                 }
             }
         }
@@ -416,8 +416,43 @@ pub fn ninja_path(p: &Path) -> String {
     out
 }
 
+/// Quotes one argument for a ninja command line.
+///
+/// Ninja expands dollar signs itself first. On Unix it then runs the line with sh -c,
+/// so POSIX quoting applies. On Windows it passes the line straight to
+/// CreateProcess, and the program splits it with the CommandLineToArgvW rules:
+/// backslashes are literal unless they precede a quote, so they must not be doubled.
 fn shell_quote(s: &str) -> String {
-    if s.is_empty() || s.chars().any(|c| c.is_whitespace() || "\"'$`\\".contains(c)) {
+    quote_arg(s, cfg!(windows)).replace('$', "$$")
+}
+
+fn quote_arg(s: &str, windows: bool) -> String {
+    if windows {
+        let needs = s.is_empty() || s.chars().any(|c| c == ' ' || c == '\t' || c == '"');
+        if !needs {
+            return s.to_string();
+        }
+        let mut out = String::from("\"");
+        let mut backslashes = 0usize;
+        for ch in s.chars() {
+            match ch {
+                '\\' => backslashes += 1,
+                '"' => {
+                    out.push_str(&"\\".repeat(backslashes * 2 + 1));
+                    out.push('"');
+                    backslashes = 0;
+                }
+                _ => {
+                    out.push_str(&"\\".repeat(backslashes));
+                    out.push(ch);
+                    backslashes = 0;
+                }
+            }
+        }
+        out.push_str(&"\\".repeat(backslashes * 2));
+        out.push('"');
+        out
+    } else if s.is_empty() || s.chars().any(|c| c.is_whitespace() || "\"'$`\\".contains(c)) {
         format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
     } else {
         s.to_string()
@@ -448,7 +483,10 @@ pub fn build_dir(project: &VbProject, cfg: &BuildConfiguration) -> PathBuf {
 const AUTO_SPECS: &str = "@vb-auto-specs";
 
 fn print_file_name(compiler: &Path, name: &str) -> Option<PathBuf> {
-    let out = std::process::Command::new(compiler).arg(format!("-print-file-name={name}")).output().ok()?;
+    let mut cmd = std::process::Command::new(compiler);
+    cmd.arg(format!("-print-file-name={name}"));
+    hide_console(&mut cmd);
+    let out = cmd.output().ok()?;
     let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
     if text.is_empty() || text == name {
         return None;
@@ -502,7 +540,7 @@ pub fn generate(project: &VbProject, cfg: &BuildConfiguration, entry: &CompilerE
     std::fs::create_dir_all(dir.join("obj"))?;
     let sdcc = entry.kind == CompilerType::Sdcc;
     let obj_ext = if sdcc { "rel" } else { "o" };
-    let compiler = entry.path.to_string_lossy().to_string();
+    let compiler = crate::vbproj::slash_path(&entry.path);
 
     let out_name = safe_name(&project.project.name);
     let output = if sdcc {
@@ -553,16 +591,16 @@ pub fn generate(project: &VbProject, cfg: &BuildConfiguration, entry: &CompilerE
         args.extend(flags.compile.iter().cloned());
         if sdcc {
             args.push("-include".into());
-            args.push(compat_header_path().to_string_lossy().to_string());
+            args.push(crate::vbproj::slash_path(&compat_header_path()));
             // clangd parses C, so present the file as C.
             args.push("-x".into());
             args.push("c".into());
         }
         args.push("-c".into());
-        args.push(src.to_string_lossy().to_string());
+        args.push(crate::vbproj::slash_path(src));
         commands.push(serde_json::json!({
-            "directory": project.root.to_string_lossy(),
-            "file": src.to_string_lossy(),
+            "directory": crate::vbproj::slash_path(&project.root),
+            "file": crate::vbproj::slash_path(src),
             "arguments": args,
         }));
     }
@@ -809,6 +847,16 @@ mod tests {
     }
 
     #[test]
+    fn windows_command_quoting_keeps_backslashes() {
+        assert_eq!(quote_arg(r"C:\proj\main.c", true), r"C:\proj\main.c");
+        assert_eq!(quote_arg(r"C:\Program Files\a.c", true), r#""C:\Program Files\a.c""#);
+        assert_eq!(quote_arg(r"C:\dir with space\", true), r#""C:\dir with space\\""#);
+        assert_eq!(quote_arg(r#"say "hi""#, true), r#""say \"hi\"""#);
+        assert_eq!(quote_arg("", true), "\"\"");
+        assert_eq!(quote_arg("/tmp/a b", false), "\"/tmp/a b\"");
+    }
+
+    #[test]
     fn generates_ninja_and_compile_commands() {
         let dir = std::env::temp_dir().join(format!("vb-ninja-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -839,6 +887,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
     fn ninja_builds_and_rebuilds_incrementally_after_header_change() {
         let Some(ninja) = find_ninja() else { return };
         let Some(gcc) = crate::toolchain::find_in_path("gcc") else { return };
@@ -901,6 +950,20 @@ pub fn prepare_build(
     Ok((ninja, generated))
 }
 
+/// Prevents a console window from flashing when a GUI Windows app starts a console tool.
+pub fn hide_console(cmd: &mut std::process::Command) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = cmd;
+    }
+}
+
 /// Shared ninja arguments used by both the UI and the headless CLI.
 pub fn ninja_args(build_dir: &Path) -> Vec<String> {
     vec!["-C".into(), build_dir.to_string_lossy().to_string()]
@@ -908,7 +971,9 @@ pub fn ninja_args(build_dir: &Path) -> Vec<String> {
 
 /// Runs ninja in the generated build directory, returning combined output.
 pub fn run_ninja(ninja: &Path, build_dir: &Path, extra: &[&str]) -> Result<(bool, String)> {
-    let out = std::process::Command::new(ninja)
+    let mut cmd = std::process::Command::new(ninja);
+    hide_console(&mut cmd);
+    let out = cmd
         .args(ninja_args(build_dir))
         .args(extra)
         .output()

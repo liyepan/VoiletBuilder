@@ -320,7 +320,7 @@ impl Ctl {
     }
 
     fn open_folder(&self, root: PathBuf) {
-        let root = root.canonicalize().unwrap_or(root);
+        let root = crate::vbproj::normalize_path(&root);
         self.sync_editor_text();
         if self.open_vb_if_present(&root) {
             return;
@@ -365,7 +365,7 @@ impl Ctl {
     }
 
     fn open_file_path(&self, path: PathBuf) {
-        let path = path.canonicalize().unwrap_or(path);
+        let path = crate::vbproj::normalize_path(&path);
         self.sync_editor_text();
         let existing = self.model.with(|m| m.tabs.iter().position(|t| t.path == path));
         if let Some(i) = existing {

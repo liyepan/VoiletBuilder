@@ -220,16 +220,40 @@ pub struct VbProject {
     pub root: PathBuf,
 }
 
+/// Removes the Windows verbatim prefix that canonicalize adds
+/// (\\?\C:\dir -> C:\dir, \\?\UNC\server\share -> \\server\share).
+/// Verbatim prefixes break ninja paths, compilers and command-line quoting.
+pub fn strip_verbatim(path: PathBuf) -> PathBuf {
+    let s = path.to_string_lossy().to_string();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{}", rest));
+    }
+    if let Some(rest) = s.strip_prefix(r"\\?\") {
+        return PathBuf::from(rest);
+    }
+    path
+}
+
+/// Canonicalizes when possible and always returns a normal (non-verbatim) path.
+pub fn normalize_path(path: &Path) -> PathBuf {
+    strip_verbatim(path.canonicalize().unwrap_or_else(|_| path.to_path_buf()))
+}
+
+/// Path string with forward slashes, for arguments passed to compilers and tools.
+pub fn slash_path(path: &Path) -> String {
+    strip_verbatim(path.to_path_buf()).to_string_lossy().replace('\\', "/")
+}
+
 impl VbProject {
     pub fn load(path: &Path) -> Result<Self> {
         let file = if path.is_dir() { path.join(PROJECT_FILE) } else { path.to_path_buf() };
-        let file = file.canonicalize().unwrap_or_else(|_| {
-            if file.is_absolute() {
-                file.clone()
-            } else {
-                std::env::current_dir().map(|c| c.join(&file)).unwrap_or_else(|_| file.clone())
-            }
-        });
+        let file = if file.exists() {
+            normalize_path(&file)
+        } else if file.is_absolute() {
+            strip_verbatim(file)
+        } else {
+            strip_verbatim(std::env::current_dir().map(|c| c.join(&file)).unwrap_or(file))
+        };
         let text = std::fs::read_to_string(&file).with_context(|| format!("无法读取 {}", file.display()))?;
         let mut p: VbProject = toml::from_str(&text).with_context(|| format!("工程文件格式错误: {}", file.display()))?;
         p.root = file.parent().map(|d| d.to_path_buf()).unwrap_or_else(|| PathBuf::from("."));
@@ -276,11 +300,11 @@ impl VbProject {
 
     /// Stores a path relative to the project when it is inside it.
     pub fn store_path(&self, path: &Path) -> String {
-        let abs = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-        let root = self.root.canonicalize().unwrap_or_else(|_| self.root.clone());
+        let abs = normalize_path(path);
+        let root = normalize_path(&self.root);
         match abs.strip_prefix(&root) {
             Ok(rel) => rel.to_string_lossy().replace('\\', "/"),
-            Err(_) => abs.to_string_lossy().to_string(),
+            Err(_) => abs.to_string_lossy().replace('\\', "/"),
         }
     }
 
@@ -456,13 +480,13 @@ pub fn create_project(
     }
     std::fs::create_dir_all(dir.join("src"))?;
     std::fs::create_dir_all(dir.join("include"))?;
-    let abs_dir = dir.canonicalize().unwrap_or_else(|_| {
-        if dir.is_absolute() {
-            dir.to_path_buf()
-        } else {
-            std::env::current_dir().map(|c| c.join(dir)).unwrap_or_else(|_| dir.to_path_buf())
-        }
-    });
+    let abs_dir = if dir.exists() {
+        normalize_path(dir)
+    } else if dir.is_absolute() {
+        strip_verbatim(dir.to_path_buf())
+    } else {
+        strip_verbatim(std::env::current_dir().map(|c| c.join(dir)).unwrap_or_else(|_| dir.to_path_buf()))
+    };
     let dir = abs_dir.as_path();
     let name = sanitize_name(name);
 
@@ -526,6 +550,14 @@ mod tests {
     use super::*;
 
     #[test]
+    #[test]
+    fn strips_windows_verbatim_prefixes() {
+        assert_eq!(strip_verbatim(PathBuf::from(r"\\?\C:\proj\src")), PathBuf::from(r"C:\proj\src"));
+        assert_eq!(strip_verbatim(PathBuf::from(r"\\?\UNC\server\share\p")), PathBuf::from(r"\\server\share\p"));
+        assert_eq!(strip_verbatim(PathBuf::from("/home/u/p")), PathBuf::from("/home/u/p"));
+        assert_eq!(slash_path(Path::new(r"\\?\C:\proj\a b")), "C:/proj/a b");
+    }
+
     fn toml_round_trip_keeps_virtual_folders_and_options() {
         let dir = std::env::temp_dir().join(format!("vb-proj-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

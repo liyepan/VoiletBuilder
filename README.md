@@ -84,8 +84,8 @@ install -m 0755 "$(command -v ninja)" build/stage/usr/lib/voiletbuilder/ninja
 install -m 0644 packaging/THIRD_PARTY_LICENSES/NINJA-LICENSE.txt build/stage/usr/share/doc/voiletbuilder/NINJA-LICENSE.txt
 install -m 0644 packaging/voiletbuilder.desktop build/stage/usr/share/applications/voiletbuilder.desktop
 install -m 0644 packaging/voiletbuilder.png build/stage/usr/share/icons/hicolor/256x256/apps/voiletbuilder.png
-./packaging/build-deb.sh build/stage 0.4.0 amd64 dist
-./packaging/build-rpm.sh build/stage 0.4.0 x86_64 dist
+./packaging/build-deb.sh build/stage 0.4.1 amd64 dist
+./packaging/build-rpm.sh build/stage 0.4.1 x86_64 dist
 ```
 
 没有使用 `nsh package`，因为它会在 Linux 包里声明 WebKitGTK 6.0 依赖。
