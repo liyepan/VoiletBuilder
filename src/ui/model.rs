@@ -130,7 +130,7 @@ impl Default for Model {
             sidebar_open: true,
             bottom_open: false,
             bottom_tab: BottomTab::Output,
-            dark: false,
+            dark: true,
             output: String::new(),
             debug_console: String::new(),
             compiler_diags: Vec::new(),

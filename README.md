@@ -1,10 +1,10 @@
 # VoiletBuilder
 
-基于 **Rust + [Native Shell](https://nsh.dev/) (NSH) 0.11.1** 打造的原生跨平台 C 语言 IDE。界面完全由 Rust 编写，Linux 使用 GTK 4 原生渲染，**不使用 WebView，也不依赖 WebKitGTK**。界面采用 Material Design 3 风格，参考官方 Material 3 Reply 示例的暖色浅色配色、左侧导航栏和圆角卡片，并支持深色主题切换。
+基于 **Rust + [Native Shell](https://nsh.dev/) (NSH) 0.11.1** 打造的原生跨平台 C 语言 IDE。界面完全由 Rust 编写，Linux 使用 GTK 4 原生渲染，**不使用 WebView，也不依赖 WebKitGTK**。界面采用紧凑的桌面布局，默认使用深色主题，并可切换到浅色主题。
 
 ## 核心特性
 
-- **Material Design 3 界面**：默认暖色浅色主题，深色 / 浅色一键切换；左侧导航栏（项目、搜索、调试、终端、主题、关闭项目），圆角分区卡片，没有内容时显示欢迎页。
+- **桌面界面**：默认深色主题，深色 / 浅色一键切换；顶部工具栏（保存、构建、运行、调试、停止、清理），左侧活动栏（项目、搜索、调试、终端、主题、关闭项目），没有内容时显示欢迎页。
 - **项目管理**：自动识别 CMake / Makefile / 单文件 C 项目，内置三种 C11 新建项目模板；文件树支持展开折叠、新建文件/目录、重命名、删除；支持打开文件夹、打开文件，也可以把路径作为命令行参数打开；项目内全文搜索。
 - **多标签代码编辑器**：使用 NSH `Editor`，支持 C / C++ / CMake / Makefile 语法高亮、代码折叠、查找替换（`Ctrl+F`）、点击行号切换断点（或 `F9`）、调试当前行高亮、未保存标记、`Ctrl+S` / `Ctrl+Shift+S` 保存，原生支持中文输入法。
 - **C 工具链与诊断**：自动探测 `gcc` / `clang` / `cmake` / `make` / `ninja` / `gdb` / `clangd`；构建（`Ctrl+B` / `F7`）、构建并运行（`F5`）、停止（`Shift+F5`）、清理；可切换 Debug / Release 和 gcc / clang；GCC/Clang 报错进入“问题”列表，点击跳转到对应位置。
@@ -61,8 +61,8 @@ mkdir -p build/stage/usr/bin build/stage/usr/share/applications build/stage/usr/
 install -m 0755 target/release/voiletbuilder build/stage/usr/bin/voiletbuilder
 install -m 0644 packaging/voiletbuilder.desktop build/stage/usr/share/applications/voiletbuilder.desktop
 install -m 0644 packaging/voiletbuilder.png build/stage/usr/share/icons/hicolor/256x256/apps/voiletbuilder.png
-./packaging/build-deb.sh build/stage 0.3.0 amd64 dist
-./packaging/build-rpm.sh build/stage 0.3.0 x86_64 dist
+./packaging/build-deb.sh build/stage 0.3.1 amd64 dist
+./packaging/build-rpm.sh build/stage 0.3.1 x86_64 dist
 ```
 
 没有使用 `nsh package`，因为它会在 Linux 包里声明 WebKitGTK 6.0 依赖。

@@ -32,7 +32,7 @@ Recommends:     gcc, clang, gdb, cmake, make, ninja-build, clang-tools-extra
 
 %description
 A native C language IDE written in Rust on Native Shell (GTK 4 backend,
-no WebView), with a Material Design 3 interface.
+no WebView), with a native desktop interface.
 Features C/C++/CMake/Makefile syntax highlighting, clangd LSP integration,
 GCC/Clang/CMake/Make build runner with clickable diagnostics, GDB/MI2
 debugger, and an integrated terminal.

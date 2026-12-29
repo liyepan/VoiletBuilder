@@ -2,7 +2,7 @@
 Type=Application
 Name=VoiletBuilder
 GenericName=C Language IDE
-Comment=Native C Language IDE built with Rust, Native Shell and Material Design 3
+Comment=Native C Language IDE built with Rust and Native Shell
 Exec=voiletbuilder %F
 Icon=voiletbuilder
 Terminal=false

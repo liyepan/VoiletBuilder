@@ -1,6 +1,8 @@
-//! The VoiletBuilder UI: Material Design 3 (Reply-inspired warm palette).
+//! The VoiletBuilder desktop UI.
 
 pub mod model;
+mod icons;
+use icons::ico;
 
 use model::*;
 use crate::debugger::{DebugEvent, GdbSession};
@@ -33,40 +35,63 @@ use std::time::Duration;
 type Shared = Rc<RefCell<Services>>;
 
 
-/// A rounded tonal button with hover and pressed states.
+/// A compact desktop button with hover and pressed states.
 fn btn(label: impl Into<SharedString>, kind: BtnKind, on: impl Fn() + 'static) -> impl IntoElement {
     let label: SharedString = label.into();
-    let base = view()
+    let mut icon = None;
+    let mut label_text = label.to_string();
+    for (prefix, name) in [("▶ ", "play"), ("↓ ", "down"), ("↑ ", "up"), ("■ ", "stop")] {
+        if let Some(rest) = label_text.strip_prefix(prefix) {
+            icon = Some(name);
+            label_text = rest.to_string();
+            break;
+        }
+    }
+    tool_btn(icon, label_text, kind, on)
+}
+
+fn tool_btn(icon: Option<&'static str>, label: impl Into<String>, kind: BtnKind, on: impl Fn() + 'static) -> impl IntoElement {
+    let mut base = view()
         .flex_row()
+        .flex_shrink_0()
         .items_center()
         .justify_center()
-        .h(px(36.0))
-        .px(px(16.0))
-        .rounded(px(18.0))
+        .gap(px(6.0))
+        .h(px(28.0))
+        .px(px(10.0))
+        .rounded(px(4.0))
+        .border_1()
+        .border_color(move || theme().border.opacity(0.0))
         .cursor_pointer()
         .on_press(move || on());
-    let styled = match kind {
-        BtnKind::Filled => base
-            .bg(move || theme().primary)
+    if let Some(name) = icon {
+        base = base.child(ico(name, 15.0).text_color(move || match kind {
+            BtnKind::Filled => theme().primary_foreground,
+            BtnKind::Danger => theme().destructive,
+            _ => theme().foreground,
+        }));
+    }
+    base
+        .when(matches!(kind, BtnKind::Filled), |s| s.bg(move || theme().primary)
             .hover(|s| s.opacity(0.88))
-            .active(|s| s.opacity(0.72))
-            .child(text(label).text_size(px(14.0)).font_weight(FontWeight::MEDIUM).text_color(move || theme().primary_foreground)),
-        BtnKind::Tonal => base
-            .bg(move || theme().secondary)
-            .hover(|s| s.opacity(0.85))
-            .active(|s| s.opacity(0.7))
-            .child(text(label).text_size(px(14.0)).font_weight(FontWeight::MEDIUM).text_color(move || theme().secondary_foreground)),
-        BtnKind::Text => base
+            .active(|s| s.opacity(0.72)))
+        .when(matches!(kind, BtnKind::Tonal), |s| s
+            .bg(move || theme().sidebar)
+            .border_color(move || theme().border)
             .hover(|s| s.bg(move || theme().muted))
-            .active(|s| s.bg(move || theme().accent))
-            .child(text(label).text_size(px(14.0)).text_color(move || theme().primary)),
-        BtnKind::Danger => base
-            .bg(move || theme().muted)
-            .hover(|s| s.opacity(0.85))
-            .active(|s| s.opacity(0.7))
-            .child(text(label).text_size(px(14.0)).text_color(move || theme().destructive)),
-    };
-    styled
+            .active(|s| s.bg(move || theme().accent)))
+        .when(matches!(kind, BtnKind::Text), |s| s
+            .hover(|s| s.bg(move || theme().muted))
+            .active(|s| s.bg(move || theme().accent)))
+        .when(matches!(kind, BtnKind::Danger), |s| s
+            .border_color(move || theme().border)
+            .hover(|s| s.bg(move || theme().muted))
+            .active(|s| s.bg(move || theme().accent)))
+        .child(text(label.into()).text_size(px(12.5)).text_color(move || match kind {
+            BtnKind::Filled => theme().primary_foreground,
+            BtnKind::Danger => theme().destructive,
+            _ => theme().foreground,
+        }))
 }
 
 #[derive(Clone, Copy)]
@@ -82,13 +107,13 @@ fn text_field(value: impl Into<SharedString>, placeholder: &str) -> Input {
     input()
         .value(value.to_string())
         .placeholder(placeholder.to_string())
-        .h(px(38.0))
-        .px(px(12.0))
-        .rounded(px(12.0))
+        .h(px(28.0))
+        .px(px(8.0))
+        .rounded(px(4.0))
         .bg(move || theme().card)
         .border_1()
-        .border_color(move || theme().border)
-        .text_size(px(14.0))
+        .border_color(move || theme().input)
+        .text_size(px(12.5))
 }
 
 #[component]
@@ -98,11 +123,11 @@ pub fn App() -> impl IntoElement {
     let ed: ComponentRef<Editor> = component_ref::<Editor>();
     let term: ComponentRef<Terminal> = component_ref::<Terminal>();
 
-    // Theme: the warm Reply palette, light by default.
+    // Neutral desktop palette, dark by default.
     if let Ok(t) = nsh_base::Theme::from_json(THEME_JSON) {
         set_tokens(t);
     }
-    set_color_scheme(Appearance::Light);
+    set_color_scheme(Appearance::Dark);
 
     let ctl = Ctl { model, services, ed, term };
 
@@ -125,7 +150,7 @@ pub fn App() -> impl IntoElement {
         }
     }
     if let Ok(theme_env) = std::env::var("VOILET_THEME") {
-        if theme_env == "dark" {
+        if theme_env == "light" {
             ctl.toggle_theme();
         }
     }
@@ -1135,103 +1160,183 @@ thread_local! {
 
 // ======================= Views =======================
 
+fn logo(size: f32) -> View {
+    view()
+        .w(px(size))
+        .h(px(size))
+        .flex_shrink_0()
+        .rounded(px(4.0))
+        .items_center()
+        .justify_center()
+        .bg(move || theme().primary)
+        .child(ico("code", size * 0.66).text_color(move || theme().primary_foreground))
+}
+
+fn shortcut_hint(keys: &'static str) -> View {
+    view()
+        .px(px(6.0))
+        .py(px(1.0))
+        .rounded(px(3.0))
+        .border_1()
+        .border_color(move || theme().border)
+        .child(text(keys).text_size(px(11.0)).font_family("monospace").text_color(move || theme().muted_foreground))
+}
+
 fn welcome(ctl: &Ctl) -> impl IntoElement {
     let c1 = ctl.clone();
     let c2 = ctl.clone();
     let c3 = ctl.clone();
-    let tc = ctl.model.with(|m| m.toolchain.summary());
+    let ct = ctl.clone();
+    let model = ctl.model;
     view()
         .flex_1()
-        .items_center()
-        .justify_center()
-        .p(px(32.0))
+        .flex_col()
+        .bg(move || theme().card)
         .child(
             view()
-                .w(px(880.0))
-                .max_w_full()
-                .flex_col()
-                .gap(px(24.0))
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .h(px(40.0))
+                .px(px(12.0))
+                .bg(move || theme().sidebar)
+                .border_b_1()
+                .border_color(move || theme().border)
+                .child(logo(22.0))
+                .child(text("VoiletBuilder").text_size(px(13.0)).font_weight(FontWeight::SEMIBOLD))
+                .child(view().flex_1())
+                .child(theme_button(&ct)),
+        )
+        .child(
+            view()
+                .flex_1()
+                .items_center()
+                .justify_center()
+                .p(px(24.0))
                 .child(
                     view()
+                        .w(px(860.0))
+                        .max_w_full()
                         .flex_col()
-                        .gap(px(8.0))
-                        .child(text("VoiletBuilder").text_size(px(40.0)).font_weight(FontWeight::SEMIBOLD).text_color(move || theme().primary))
-                        .child(text("原生 C 语言 IDE · Rust + Native Shell · Material Design 3").text_size(px(16.0)).text_color(move || theme().muted_foreground)),
-                )
-                .child(
-                    view()
-                        .flex_row()
-                        .gap(px(20.0))
+                        .gap(px(28.0))
                         .child(
-                            card()
-                                .flex_1()
-                                .child(text("开始").text_size(px(20.0)).font_weight(FontWeight::MEDIUM))
-                                .child(text("打开已有的 C 项目或源文件，也可以从模板新建项目。").text_size(px(14.0)).text_color(move || theme().muted_foreground))
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(14.0))
+                                .child(logo(44.0))
                                 .child(
                                     view()
                                         .flex_col()
-                                        .gap(px(10.0))
-                                        .mt(px(8.0))
-                                        .child(big_action("▸", "打开文件夹", "CMake / Makefile / 单文件项目", move || c1.pick_folder()))
-                                        .child(big_action("≡", "打开文件", "编辑单个 C 源文件", move || c2.pick_file()))
-                                        .child(big_action("＋", "新建项目", "从模板创建 C 项目", move || c3.open_dialog(DialogKind::NewProject, None))),
+                                        .gap(px(3.0))
+                                        .child(
+                                            view().flex_row().items_center().gap(px(10.0))
+                                                .child(text("VoiletBuilder").text_size(px(26.0)).font_weight(FontWeight::SEMIBOLD))
+                                                .child(text(concat!("v", env!("CARGO_PKG_VERSION"))).text_size(px(12.0)).text_color(move || theme().muted_foreground)),
+                                        )
+                                        .child(text("C / C++ 集成开发环境").text_size(px(13.0)).text_color(move || theme().muted_foreground)),
                                 ),
                         )
                         .child(
-                            card()
-                                .w(px(320.0))
-                                .child(text("快捷键").text_size(px(20.0)).font_weight(FontWeight::MEDIUM))
-                                .child(shortcut_row("Ctrl+O", "打开文件夹"))
-                                .child(shortcut_row("Ctrl+S", "保存"))
-                                .child(shortcut_row("Ctrl+B / F7", "构建"))
-                                .child(shortcut_row("F5", "构建并运行 / 继续"))
-                                .child(shortcut_row("F9", "切换断点"))
-                                .child(shortcut_row("F10 / F8", "单步跳过 / 进入"))
-                                .child(shortcut_row("Shift+F8", "单步跳出"))
-                                .child(shortcut_row("Ctrl+F", "查找替换"))
-                                .child(shortcut_row("F12", "跳转到定义"))
+                            view()
+                                .flex_row()
+                                .border_1()
+                                .border_color(move || theme().border)
+                                .rounded(px(4.0))
+                                .overflow_hidden()
                                 .child(
                                     view()
-                                        .mt(px(8.0))
-                                        .p(px(12.0))
-                                        .rounded(px(14.0))
-                                        .bg(move || theme().muted)
-                                        .child(text("工具链").text_size(px(12.0)).text_color(move || theme().muted_foreground))
-                                        .child(text(tc).text_size(px(13.0))),
+                                        .flex_1()
+                                        .flex_col()
+                                        .p(px(16.0))
+                                        .gap(px(4.0))
+                                        .child(welcome_heading("开始工作"))
+                                        .child(big_action("folderopen", "打开文件夹", "CMake / Makefile / 单文件项目", "Ctrl+O", move || c1.pick_folder()))
+                                        .child(big_action("filecode", "打开文件", "编辑单个 C 源文件", "", move || c2.pick_file()))
+                                        .child(big_action("fileplus", "新建项目", "使用单文件、Makefile 或 CMake 模板", "", move || c3.open_dialog(DialogKind::NewProject, None)))
+                                        .child(view().flex_1())
+                                        .child(
+                                            view()
+                                                .mt(px(12.0))
+                                                .pt(px(12.0))
+                                                .border_t_1()
+                                                .border_color(move || theme().border)
+                                                .flex_col()
+                                                .gap(px(6.0))
+                                                .child(text("本地工具链").text_size(px(12.0)).font_weight(FontWeight::MEDIUM))
+                                                .child(
+                                                    view().flex_row().items_center().gap(px(7.0))
+                                                        .child(ico("compiler", 15.0).text_color(move || theme().muted_foreground))
+                                                        .child(text(move || model.with(|m| m.toolchain.summary())).text_size(px(12.0)).text_color(move || theme().muted_foreground)),
+                                                ),
+                                        ),
+                                )
+                                .child(
+                                    view()
+                                        .w(px(320.0))
+                                        .flex_col()
+                                        .gap(px(10.0))
+                                        .p(px(16.0))
+                                        .bg(move || theme().sidebar)
+                                        .border_l_1()
+                                        .border_color(move || theme().border)
+                                        .child(welcome_heading("键盘快捷键"))
+                                        .child(shortcut_row("Ctrl+O", "打开文件夹"))
+                                        .child(shortcut_row("Ctrl+S", "保存"))
+                                        .child(shortcut_row("Ctrl+B / F7", "构建"))
+                                        .child(shortcut_row("F5", "构建并运行 / 继续"))
+                                        .child(shortcut_row("F9", "切换断点"))
+                                        .child(shortcut_row("F10 / F8", "单步跳过 / 进入"))
+                                        .child(shortcut_row("Shift+F8", "单步跳出"))
+                                        .child(shortcut_row("Ctrl+F", "查找替换"))
+                                        .child(shortcut_row("F12", "跳转到定义")),
                                 ),
                         ),
                 ),
         )
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .h(px(24.0))
+                .px(px(10.0))
+                .bg(move || theme().sidebar)
+                .border_t_1()
+                .border_color(move || theme().border)
+                .child(text("就绪").text_size(px(11.5)).text_color(move || theme().muted_foreground))
+                .child(view().flex_1())
+                .child(text("CMake · Makefile · 单文件 C").text_size(px(11.5)).text_color(move || theme().muted_foreground)),
+        )
 }
 
-fn card() -> View {
-    view()
-        .flex_col()
-        .gap(px(12.0))
-        .p(px(24.0))
-        .rounded(px(28.0))
-        .bg(move || theme().card)
+fn welcome_heading(title: &'static str) -> View {
+    view().pb(px(4.0)).child(text(title).text_size(px(12.0)).font_weight(FontWeight::SEMIBOLD).text_color(move || theme().muted_foreground))
 }
 
-fn big_action(icon: &'static str, title: &'static str, sub: &'static str, on: impl Fn() + 'static) -> impl IntoElement {
+
+
+fn big_action(icon: &'static str, title: &'static str, sub: &'static str, keys: &'static str, on: impl Fn() + 'static) -> impl IntoElement {
     view()
         .flex_row()
         .items_center()
-        .gap(px(14.0))
-        .p(px(14.0))
-        .rounded(px(20.0))
-        .bg(move || theme().muted)
+        .gap(px(12.0))
+        .h(px(56.0))
+        .px(px(10.0))
+        .rounded(px(4.0))
         .cursor_pointer()
-        .hover(|s| s.bg(move || theme().accent))
-        .active(|s| s.opacity(0.75))
+        .hover(|s| s.bg(move || theme().muted))
+        .active(|s| s.bg(move || theme().accent))
         .on_press(move || on())
-        .child(text(icon).text_size(px(22.0)))
+        .child(ico(icon, 20.0).text_color(move || theme().ring))
         .child(
             view()
+                .flex_1()
                 .flex_col()
-                .child(text(title).text_size(px(16.0)).font_weight(FontWeight::MEDIUM))
+                .gap(px(2.0))
+                .child(text(title).text_size(px(13.5)).font_weight(FontWeight::MEDIUM))
                 .child(text(sub).text_size(px(12.0)).text_color(move || theme().muted_foreground)),
         )
+        .when(!keys.is_empty(), |s| s.child(shortcut_hint(keys)))
 }
 
 fn shortcut_row(keys: &'static str, what: &'static str) -> impl IntoElement {
@@ -1239,172 +1344,169 @@ fn shortcut_row(keys: &'static str, what: &'static str) -> impl IntoElement {
         .flex_row()
         .justify_between()
         .items_center()
-        .child(text(what).text_size(px(13.0)))
-        .child(
-            view()
-                .px(px(8.0))
-                .py(px(2.0))
-                .rounded(px(8.0))
-                .bg(move || theme().muted)
-                .child(text(keys).text_size(px(12.0)).font_family("monospace")),
-        )
+        .child(text(what).text_size(px(12.5)))
+        .child(shortcut_hint(keys))
 }
 
 fn workspace(ctl: &Ctl) -> impl IntoElement {
     view()
         .flex_1()
-        .flex_row()
-        .gap(px(8.0))
-        .p(px(8.0))
-        .child(nav_rail(ctl))
-        .child(dynamic({
-            let ctl = ctl.clone();
-            move || {
-                if ctl.model.with(|m| m.sidebar_open) {
-                    sidebar(&ctl).into_element()
-                } else {
-                    view().into_element()
-                }
-            }
-        }))
+        .flex_col()
+        .min_h(px(0.0))
+        .child(action_bar(ctl))
         .child(
             view()
                 .flex_1()
-                .min_w(px(0.0))
-                .flex_col()
-                .gap(px(8.0))
-                .child(action_bar(ctl))
-                .child(editor_card(ctl))
+                .min_h(px(0.0))
+                .flex_row()
+                .child(nav_rail(ctl))
                 .child(dynamic({
                     let ctl = ctl.clone();
                     move || {
-                        if ctl.model.with(|m| m.bottom_open) {
-                            bottom_panel(&ctl).into_element()
+                        if ctl.model.with(|m| m.sidebar_open) {
+                            sidebar(&ctl).into_element()
                         } else {
                             view().into_element()
                         }
                     }
                 }))
-                .child(status_bar(ctl)),
+                .child(
+                    view()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .flex_col()
+                        .child(editor_card(ctl))
+                        .child(dynamic({
+                            let ctl = ctl.clone();
+                            move || {
+                                if ctl.model.with(|m| m.bottom_open) {
+                                    bottom_panel(&ctl).into_element()
+                                } else {
+                                    view().into_element()
+                                }
+                            }
+                        })),
+                ),
+        )
+        .child(status_bar(ctl))
+}
+
+fn tip(label: &'static str) -> View {
+    view()
+        .px(px(8.0))
+        .py(px(4.0))
+        .rounded(px(4.0))
+        .border_1()
+        .border_color(move || theme().border)
+        .bg(move || theme().popover)
+        .child(text(label).text_size(px(12.0)).text_color(move || theme().foreground))
+}
+
+fn rail_item(name: &'static str, label: &'static str, on: impl Fn() + 'static) -> View {
+    view()
+        .w(px(42.0))
+        .h(px(40.0))
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .tooltip(tip(label))
+        .on_press(move || on())
+        .child(
+            view()
+                .w(px(32.0))
+                .h(px(32.0))
+                .rounded(px(4.0))
+                .items_center()
+                .justify_center()
+                .hover(|s| s.bg(move || theme().sidebar_accent))
+                .active(|s| s.bg(move || theme().accent))
+                .child(ico(name, 19.0).text_color(move || theme().muted_foreground)),
         )
 }
 
-fn rail_button(ctl: &Ctl, item: RailItem, icon: &'static str, label: &'static str) -> impl IntoElement {
+fn theme_button(ctl: &Ctl) -> View {
     let c = ctl.clone();
     let model = ctl.model;
     view()
-        .flex_col()
+        .w(px(32.0))
+        .h(px(32.0))
+        .rounded(px(4.0))
         .items_center()
-        .gap(px(4.0))
-        .w(px(72.0))
-        .py(px(4.0))
+        .justify_center()
         .cursor_pointer()
+        .tooltip(tip("切换深色 / 浅色主题"))
+        .hover(|s| s.bg(move || theme().sidebar_accent))
+        .active(|s| s.bg(move || theme().accent))
+        .on_press(move || c.toggle_theme())
+        .child(dynamic(move || {
+            let name = if model.with(|m| m.dark) { "sun" } else { "moon" };
+            ico(name, 18.0).text_color(move || theme().muted_foreground).into_element()
+        }))
+}
+
+fn rail_button(ctl: &Ctl, item: RailItem, name: &'static str, label: &'static str) -> impl IntoElement {
+    let c = ctl.clone();
+    let model = ctl.model;
+    let selected = move || model.with(|m| m.rail == item && m.sidebar_open);
+    view()
+        .w(px(42.0))
+        .h(px(42.0))
+        .flex_row()
+        .items_center()
+        .cursor_pointer()
+        .tooltip(tip(label))
         .on_press(move || c.show_rail(item))
         .child(
             view()
-                .w(px(56.0))
+                .w(px(2.0))
+                .h(px(26.0))
+                .bg(move || if selected() { theme().primary } else { theme().primary.opacity(0.0) }),
+        )
+        .child(view().w(px(3.0)))
+        .child(
+            view()
+                .w(px(32.0))
                 .h(px(32.0))
-                .rounded(px(16.0))
+                .rounded(px(4.0))
                 .items_center()
                 .justify_center()
-                .bg(move || {
-                    if model.with(|m| m.rail == item && m.sidebar_open) {
-                        theme().sidebar_primary
-                    } else {
-                        theme().sidebar.opacity(0.0)
-                    }
-                })
-                .hover(|s| s.bg(move || theme().sidebar_accent))
-                .active(|s| s.opacity(0.7))
-                .child(text(icon).text_size(px(18.0))),
+                .bg(move || if selected() { theme().sidebar_primary } else { theme().sidebar.opacity(0.0) })
+                .hover(move |s| s.bg(move || if selected() { theme().sidebar_primary } else { theme().sidebar_accent }))
+                .active(|s| s.bg(move || theme().accent))
+                .child(ico(name, 19.0).text_color(move || if selected() { theme().ring } else { theme().muted_foreground })),
         )
-        .child(text(label).text_size(px(12.0)).text_color(move || theme().sidebar_foreground))
 }
 
 fn nav_rail(ctl: &Ctl) -> impl IntoElement {
-    let c_theme = ctl.clone();
     let c_term = ctl.clone();
     let c_close = ctl.clone();
-    let model = ctl.model;
     view()
-        .w(px(80.0))
+        .w(px(43.0))
+        .flex_shrink_0()
         .flex_col()
-        .items_center()
-        .gap(px(12.0))
-        .py(px(12.0))
-        .rounded(px(24.0))
+        .items_start()
+        .gap(px(2.0))
+        .py(px(4.0))
         .bg(move || theme().sidebar)
-        .child(
-            view()
-                .w(px(44.0))
-                .h(px(44.0))
-                .rounded(px(14.0))
-                .items_center()
-                .justify_center()
-                .bg(move || theme().primary)
-                .child(text("V").text_size(px(22.0)).font_weight(FontWeight::BOLD).text_color(move || theme().primary_foreground)),
-        )
-        .child(rail_button(ctl, RailItem::Explorer, "▤", "项目"))
-        .child(rail_button(ctl, RailItem::Search, "⌕", "搜索"))
-        .child(rail_button(ctl, RailItem::Debug, "◉", "调试"))
-        .child(
-            view()
-                .flex_col()
-                .items_center()
-                .gap(px(4.0))
-                .w(px(72.0))
-                .cursor_pointer()
-                .on_press(move || {
-                    c_term.ensure_terminal();
-                    c_term.model.update(|m| {
-                        if m.bottom_open && m.bottom_tab == BottomTab::Terminal {
-                            m.bottom_open = false;
-                        } else {
-                            m.bottom_open = true;
-                            m.bottom_tab = BottomTab::Terminal;
-                        }
-                    });
-                })
-                .child(
-                    view()
-                        .w(px(56.0))
-                        .h(px(32.0))
-                        .rounded(px(16.0))
-                        .items_center()
-                        .justify_center()
-                        .hover(|s| s.bg(move || theme().sidebar_accent))
-                        .active(|s| s.opacity(0.7))
-                        .child(text(">_").text_size(px(18.0))),
-                )
-                .child(text("终端").text_size(px(12.0))),
-        )
+        .border_r_1()
+        .border_color(move || theme().border)
+        .child(rail_button(ctl, RailItem::Explorer, "files", "项目"))
+        .child(rail_button(ctl, RailItem::Search, "search", "搜索"))
+        .child(rail_button(ctl, RailItem::Debug, "bug", "调试"))
+        .child(rail_item("terminal", "终端", move || {
+            c_term.ensure_terminal();
+            c_term.model.update(|m| {
+                if m.bottom_open && m.bottom_tab == BottomTab::Terminal {
+                    m.bottom_open = false;
+                } else {
+                    m.bottom_open = true;
+                    m.bottom_tab = BottomTab::Terminal;
+                }
+            });
+        }))
         .child(view().flex_1())
-        .child(
-            view()
-                .w(px(44.0))
-                .h(px(44.0))
-                .rounded(px(22.0))
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover(|s| s.bg(move || theme().sidebar_accent))
-                .active(|s| s.opacity(0.7))
-                .on_press(move || c_theme.toggle_theme())
-                .child(text(move || if model.with(|m| m.dark) { "☀" } else { "🌙" }).text_size(px(18.0))),
-        )
-        .child(
-            view()
-                .w(px(44.0))
-                .h(px(44.0))
-                .rounded(px(22.0))
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover(|s| s.bg(move || theme().sidebar_accent))
-                .active(|s| s.opacity(0.7))
-                .on_press(move || c_close.close_project())
-                .child(text("⌂").text_size(px(18.0))),
-        )
+        .child(view().w(px(42.0)).items_center().child(theme_button(ctl)))
+        .child(rail_item("closeproject", "关闭项目", move || c_close.close_project()))
 }
 
 fn sidebar(ctl: &Ctl) -> impl IntoElement {
@@ -1415,32 +1517,55 @@ fn sidebar(ctl: &Ctl) -> impl IntoElement {
         RailItem::Debug => debug_panel(ctl).into_element(),
     };
     view()
-        .w(px(270.0))
+        .w(px(250.0))
+        .flex_shrink_0()
         .flex_col()
-        .rounded(px(24.0))
-        .bg(move || theme().card)
+        .bg(move || theme().sidebar)
+        .border_r_1()
+        .border_color(move || theme().border)
         .overflow_hidden()
         .child(body)
 }
 
 fn panel_title(title: impl Into<SharedString>) -> impl IntoElement {
     let title: SharedString = title.into();
-    text(title).text_size(px(16.0)).font_weight(FontWeight::MEDIUM)
+    text(title).text_size(px(12.0)).font_weight(FontWeight::SEMIBOLD)
 }
 
-fn icon_button(icon: &'static str, tip: &'static str, on: impl Fn() + 'static) -> impl IntoElement {
+fn icon_button(icon: &'static str, label: &'static str, on: impl Fn() + 'static) -> impl IntoElement {
+    let name = match icon {
+        "＋" => "fileplus",
+        "⊞" => "folderplus",
+        "⟳" => "refresh",
+        "…" => "folderopen",
+        "✎" => "edit",
+        "✕" if label == "删除" => "trash",
+        "✕" => "close",
+        "⌫" => "clear",
+        "⌄" => "down",
+        other => other,
+    };
     view()
-        .min_w(px(32.0))
-        .h(px(32.0))
-        .px(px(8.0))
-        .rounded(px(16.0))
+        .w(px(24.0))
+        .h(px(22.0))
+        .flex_shrink_0()
+        .rounded(px(3.0))
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .hover(|s| s.bg(move || theme().muted))
-        .active(|s| s.bg(move || theme().accent))
+        .tooltip(tip(label))
+        .hover(|s| s.bg(move || theme().accent))
+        .active(|s| s.bg(move || theme().secondary))
         .on_press(move || on())
-        .child(text(icon).text_size(px(14.0)))
+        .child(ico(name, 14.0).text_color(move || theme().muted_foreground))
+}
+
+fn file_icon(path: &Path) -> &'static str {
+    match language_for_path(path) {
+        "c" | "cpp" => "filecode",
+        "cmake" | "make" => "buildfile",
+        _ => "file",
+    }
 }
 
 fn explorer(ctl: &Ctl) -> impl IntoElement {
@@ -1462,14 +1587,18 @@ fn explorer(ctl: &Ctl) -> impl IntoElement {
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .px(px(16.0))
-                .pt(px(16.0))
-                .pb(px(8.0))
+                .h(px(32.0))
+                .flex_shrink_0()
+                .px(px(10.0))
+                .border_b_1()
+                .border_color(move || theme().border)
                 .child(
                     view()
-                        .flex_col()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(6.0))
                         .child(panel_title(root_name))
-                        .child(text(kind).text_size(px(12.0)).text_color(move || theme().muted_foreground)),
+                        .child(text(kind).text_size(px(11.0)).text_color(move || theme().muted_foreground)),
                 )
                 .child(
                     view()
@@ -1493,8 +1622,8 @@ fn explorer(ctl: &Ctl) -> impl IntoElement {
                 let ctl = ctl_rows.clone();
                 view()
                     .flex_col()
-                    .px(px(8.0))
-                    .pb(px(8.0))
+                    .px(px(4.0))
+                    .py(px(4.0))
                     .children(entries.into_iter().map(move |e| tree_row(ctl.clone(), e, selected.clone())))
             })),
         )
@@ -1503,33 +1632,25 @@ fn explorer(ctl: &Ctl) -> impl IntoElement {
 fn tree_row(ctl: Ctl, e: crate::project::TreeEntry, selected: Option<PathBuf>) -> impl IntoElement {
     let is_sel = selected.as_ref() == Some(&e.path);
     let c = ctl.clone();
-    let c_ren = ctl.clone();
-    let c_del = ctl.clone();
     let path = e.path.clone();
-    let path2 = e.path.clone();
-    let path3 = e.path.clone();
     let is_dir = e.is_dir;
-    let icon = if is_dir {
-        if e.is_expanded { "▾" } else { "▸" }
-    } else {
-        match language_for_path(&e.path) {
-            "c" | "cpp" => "C",
-            "cmake" | "make" => "⚙",
-            _ => "·",
-        }
-    };
+    let hovered = signal(false);
+    let action_path = e.path.clone();
     view()
         .flex_row()
         .items_center()
-        .gap(px(6.0))
-        .h(px(32.0))
-        .pl(px(8.0 + e.depth as f32 * 14.0))
+        .gap(px(5.0))
+        .h(px(24.0))
+        .flex_shrink_0()
+        .pl(px(6.0 + e.depth as f32 * 14.0))
         .pr(px(4.0))
-        .rounded(px(16.0))
+        .rounded(px(3.0))
         .cursor_pointer()
         .when(is_sel, |s| s.bg(move || theme().secondary))
-        .hover(|s| s.bg(move || theme().muted))
-        .active(|s| s.opacity(0.75))
+        .hover(move |s| s.bg(move || if is_sel { theme().secondary } else { theme().sidebar_accent }))
+        .active(|s| s.bg(move || theme().accent))
+        .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
+        .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
         .on_press(move || {
             if is_dir {
                 c.model.update(|m| {
@@ -1542,10 +1663,32 @@ fn tree_row(ctl: Ctl, e: crate::project::TreeEntry, selected: Option<PathBuf>) -
                 c.open_file_path(path.clone());
             }
         })
-        .child(text(icon).text_size(px(12.0)).w(px(16.0)).text_color(move || theme().muted_foreground))
-        .child(text(e.name.clone()).text_size(px(13.0)).flex_1().truncate())
-        .child(icon_button("✎", "重命名", move || c_ren.open_dialog(DialogKind::Rename, Some(path2.clone()))))
-        .child(icon_button("✕", "删除", move || c_del.open_dialog(DialogKind::Delete, Some(path3.clone()))))
+        .child(
+            view().w(px(12.0)).flex_shrink_0().children(is_dir.then(|| {
+                ico(if e.is_expanded { "down" } else { "right" }, 12.0).text_color(move || theme().muted_foreground)
+            })),
+        )
+        .child(ico(
+            if is_dir { if e.is_expanded { "folderopen" } else { "folder" } } else { file_icon(&e.path) },
+            15.0,
+        ).text_color(move || if is_dir || is_sel { theme().ring } else { theme().muted_foreground }))
+        .child(text(e.name.clone()).text_size(px(12.5)).flex_1().truncate())
+        .child(dynamic(move || {
+            if hovered.get() {
+                let c_ren = ctl.clone();
+                let c_del = ctl.clone();
+                let p1 = action_path.clone();
+                let p2 = action_path.clone();
+                view()
+                    .flex_row()
+                    .items_center()
+                    .child(icon_button("edit", "重命名", move || c_ren.open_dialog(DialogKind::Rename, Some(p1.clone()))))
+                    .child(icon_button("trash", "删除", move || c_del.open_dialog(DialogKind::Delete, Some(p2.clone()))))
+                    .into_element()
+            } else {
+                view().into_element()
+            }
+        }))
 }
 
 fn search_panel(ctl: &Ctl) -> impl IntoElement {
@@ -1556,8 +1699,8 @@ fn search_panel(ctl: &Ctl) -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()
-        .gap(px(10.0))
-        .p(px(16.0))
+        .gap(px(8.0))
+        .p(px(10.0))
         .child(panel_title("在项目中搜索"))
         .child(
             text_field(model.with(|m| m.search_query.clone()), "输入关键字后回车")
@@ -1595,7 +1738,7 @@ fn search_panel(ctl: &Ctl) -> impl IntoElement {
                             .flex_col()
                             .px(px(10.0))
                             .py(px(6.0))
-                            .rounded(px(12.0))
+                            .rounded(px(4.0))
                             .cursor_pointer()
                             .hover(|s| s.bg(move || theme().muted))
                             .active(|s| s.opacity(0.75))
@@ -1620,8 +1763,8 @@ fn debug_panel(ctl: &Ctl) -> impl IntoElement {
     view()
         .flex_1()
         .flex_col()
-        .gap(px(10.0))
-        .p(px(16.0))
+        .gap(px(8.0))
+        .p(px(10.0))
         .child(panel_title("调试"))
         .child(dynamic(move || {
             let (debugging, stopped) = model.with(|m| (m.debugging, m.debug_stopped));
@@ -1677,7 +1820,7 @@ fn debug_panel(ctl: &Ctl) -> impl IntoElement {
                         view()
                             .px(px(10.0))
                             .py(px(6.0))
-                            .rounded(px(10.0))
+                            .rounded(px(4.0))
                             .cursor_pointer()
                             .hover(|s| s.bg(move || theme().muted))
                             .on_press(move || {
@@ -1705,10 +1848,10 @@ fn debug_panel(ctl: &Ctl) -> impl IntoElement {
                         .justify_between()
                         .px(px(10.0))
                         .py(px(4.0))
-                        .rounded(px(10.0))
+                        .rounded(px(4.0))
                         .bg(move || theme().muted)
                         .child(text(format!("{n}", n = l.name)).text_size(px(12.0)).font_family("monospace"))
-                        .child(text(l.value.clone()).text_size(px(12.0)).font_family("monospace").text_color(move || theme().primary))
+                        .child(text(l.value.clone()).text_size(px(12.0)).font_family("monospace").text_color(move || theme().ring))
                 }))
                 .into_element()
         }))
@@ -1734,15 +1877,19 @@ fn debug_panel(ctl: &Ctl) -> impl IntoElement {
                             .justify_between()
                             .px(px(10.0))
                             .py(px(2.0))
-                            .rounded(px(10.0))
+                            .rounded(px(4.0))
                             .cursor_pointer()
                             .hover(|s| s.bg(move || theme().muted))
                             .on_press(move || c.goto(p2.clone(), l))
-                            .child(text(format!("● {name}:{l}")).text_size(px(12.0)).text_color(move || theme().destructive))
+                            .child(text(format!("{name}:{l}")).text_size(px(12.0)).text_color(move || theme().destructive))
                     }))
                     .into_element()
             }
         }))
+}
+
+fn toolbar_separator() -> View {
+    view().w(px(1.0)).h(px(18.0)).mx(px(4.0)).flex_shrink_0().bg(move || theme().border)
 }
 
 fn action_bar(ctl: &Ctl) -> impl IntoElement {
@@ -1757,52 +1904,68 @@ fn action_bar(ctl: &Ctl) -> impl IntoElement {
     let c_cc = ctl.clone();
     view()
         .flex_row()
+        .flex_shrink_0()
         .items_center()
-        .gap(px(6.0))
-        .h(px(56.0))
-        .px(px(12.0))
-        .rounded(px(24.0))
-        .bg(move || theme().card)
-        .child(btn("▶ 运行", BtnKind::Filled, move || c_run.build(true)))
-        .child(btn("构建", BtnKind::Tonal, move || c_build.build(false)))
-        .child(btn("调试", BtnKind::Tonal, move || c_dbg.start_debug()))
-        .child(btn("■ 停止", BtnKind::Text, move || c_stop.stop_all()))
-        .child(btn("清理", BtnKind::Text, move || c_clean.clean()))
-        .child(btn("保存", BtnKind::Text, move || c_save.save_active()))
+        .gap(px(4.0))
+        .h(px(40.0))
+        .px(px(10.0))
+        .bg(move || theme().sidebar)
+        .border_b_1()
+        .border_color(move || theme().border)
+        .child(logo(22.0))
+        .child(view().px(px(2.0)).child(text("VoiletBuilder").text_size(px(13.0)).font_weight(FontWeight::SEMIBOLD)))
+        .child(toolbar_separator())
+        .child(tool_btn(Some("save"), "保存", BtnKind::Text, move || c_save.save_active()))
+        .child(toolbar_separator())
+        .child(tool_btn(Some("hammer"), "构建", BtnKind::Text, move || c_build.build(false)))
+        .child(tool_btn(Some("play"), "运行", BtnKind::Filled, move || c_run.build(true)))
+        .child(tool_btn(Some("bug"), "调试", BtnKind::Text, move || c_dbg.start_debug()))
+        .child(tool_btn(Some("stop"), "停止", BtnKind::Text, move || c_stop.stop_all()))
+        .child(toolbar_separator())
+        .child(tool_btn(Some("clean"), "清理", BtnKind::Text, move || c_clean.clean()))
         .child(view().flex_1())
         .child(
             view()
                 .flex_row()
-                .p(px(3.0))
-                .rounded(px(18.0))
-                .bg(move || theme().muted)
+                .items_center()
+                .p(px(2.0))
+                .rounded(px(4.0))
+                .border_1()
+                .border_color(move || theme().border)
+                .bg(move || theme().card)
                 .children([BuildMode::Debug, BuildMode::Release].into_iter().map(move |mode| {
                     let c = c_mode.clone();
+                    let chosen = move || model.with(|m| m.config.mode == mode);
                     view()
-                        .px(px(12.0))
-                        .h(px(30.0))
-                        .rounded(px(15.0))
+                        .px(px(10.0))
+                        .h(px(22.0))
+                        .rounded(px(3.0))
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
-                        .bg(move || {
-                            if model.with(|m| m.config.mode == mode) { theme().card } else { theme().muted.opacity(0.0) }
-                        })
-                        .hover(|s| s.opacity(0.85))
+                        .bg(move || if chosen() { theme().secondary } else { theme().muted.opacity(0.0) })
+                        .hover(move |s| s.bg(move || if chosen() { theme().secondary } else { theme().muted }))
+                        .active(|s| s.opacity(0.75))
                         .on_press(move || c.model.update(|m| m.config.mode = mode))
-                        .child(text(mode.label()).text_size(px(13.0)))
+                        .child(text(mode.label()).text_size(px(12.0)).text_color(move || if chosen() { theme().secondary_foreground } else { theme().muted_foreground }))
                 })),
         )
         .child(
             view()
-                .px(px(12.0))
-                .h(px(36.0))
-                .rounded(px(18.0))
+                .flex_row()
+                .gap(px(6.0))
+                .px(px(9.0))
+                .h(px(28.0))
+                .rounded(px(4.0))
+                .border_1()
+                .border_color(move || theme().border)
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .bg(move || theme().muted)
-                .hover(|s| s.opacity(0.85))
+                .tooltip(tip("切换编译器：auto / gcc / clang"))
+                .bg(move || theme().card)
+                .hover(|s| s.bg(move || theme().muted))
+                .active(|s| s.bg(move || theme().accent))
                 .on_press(move || {
                     c_cc.model.update(|m| {
                         m.config.compiler = match m.config.compiler.as_str() {
@@ -1813,17 +1976,15 @@ fn action_bar(ctl: &Ctl) -> impl IntoElement {
                         m.toolchain = DetectedToolchain::detect();
                     });
                 })
-                .child(text(move || model.with(|m| format!("编译器: {c}", c = m.config.compiler))).text_size(px(13.0))),
+                .child(ico("compiler", 14.0).text_color(move || theme().muted_foreground))
+                .child(text(move || model.with(|m| format!("编译器: {c}", c = m.config.compiler))).text_size(px(12.0)))
+                .child(ico("refresh", 12.0).text_color(move || theme().muted_foreground)),
         )
+        .child(toolbar_separator())
         .child(
             view()
-                .px(px(12.0))
-                .h(px(36.0))
-                .rounded(px(18.0))
-                .items_center()
-                .justify_center()
-                .bg(move || theme().secondary)
-                .child(text(move || model.with(|m| m.toolchain.summary())).text_size(px(12.0)).text_color(move || theme().secondary_foreground)),
+                .px(px(4.0))
+                .child(text(move || model.with(|m| m.toolchain.summary())).text_size(px(12.0)).text_color(move || theme().muted_foreground)),
         )
 }
 
@@ -1832,7 +1993,6 @@ fn editor_card(ctl: &Ctl) -> impl IntoElement {
         .flex_1()
         .min_h(px(0.0))
         .flex_col()
-        .rounded(px(24.0))
         .bg(move || theme().card)
         .overflow_hidden()
         .child(tab_bar(ctl))
@@ -1866,33 +2026,45 @@ fn tab_bar(ctl: &Ctl) -> impl IntoElement {
     let ctl2 = ctl.clone();
     view()
         .flex_row()
+        .flex_shrink_0()
         .items_center()
-        .gap(px(4.0))
-        .px(px(10.0))
-        .pt(px(8.0))
+        .h(px(32.0))
+        .bg(move || theme().sidebar)
+        .border_b_1()
+        .border_color(move || theme().border)
         .child(scroll().horizontal().flex_1().child(dynamic(move || {
             let tabs = model.with(|m| m.tabs.clone());
             let active = model.with(|m| m.active);
             let ctl = ctl2.clone();
-            view().flex_row().gap(px(4.0)).children(tabs.into_iter().enumerate().map(move |(i, t)| {
+            view().flex_row().children(tabs.into_iter().enumerate().map(move |(i, t)| {
                 let c = ctl.clone();
                 let cc = ctl.clone();
                 let is_active = active == Some(i);
                 let dirty = t.dirty();
                 view()
+                    .flex_col()
+                    .flex_shrink_0()
+                    .h(px(32.0))
+                    .overflow_hidden()
+                    .border_r_1()
+                    .border_color(move || theme().border)
+                    .child(view().h(px(2.0)).flex_shrink_0().bg(move || if is_active { theme().primary } else { theme().sidebar }))
+                    .child(view()
                     .flex_row()
                     .items_center()
                     .gap(px(6.0))
-                    .h(px(34.0))
-                    .pl(px(14.0))
+                    .h(px(30.0))
+                    .pl(px(10.0))
                     .pr(px(4.0))
-                    .rounded(px(17.0))
                     .cursor_pointer()
-                    .bg(move || if is_active { theme().secondary } else { theme().muted.opacity(0.5) })
-                    .hover(|s| s.bg(move || theme().accent))
+                    .bg(move || if is_active { theme().card } else { theme().sidebar })
+                    .hover(move |s| s.bg(move || if is_active { theme().card } else { theme().muted }))
+                    .active(|s| s.bg(move || theme().card))
                     .on_press(move || c.activate_tab(i))
-                    .child(text(format!("{n}{d}", n = t.name(), d = if dirty { " ●" } else { "" })).text_size(px(13.0)))
-                    .child(icon_button("✕", "关闭", move || cc.close_tab(i)))
+                    .child(ico(file_icon(&t.path), 14.0).text_color(move || if is_active { theme().ring } else { theme().muted_foreground }))
+                    .child(text(t.name()).text_size(px(12.5)).text_color(move || if is_active { theme().foreground } else { theme().muted_foreground }))
+                    .when(dirty, |s| s.child(view().w(px(6.0)).h(px(6.0)).rounded(px(3.0)).bg(move || theme().ring)))
+                    .child(icon_button("close", "关闭", move || cc.close_tab(i))))
             }))
         })))
 }
@@ -1903,8 +2075,8 @@ fn empty_editor(ctl: &Ctl) -> impl IntoElement {
         .flex_1()
         .items_center()
         .justify_center()
-        .gap(px(12.0))
-        .child(text("从左侧项目树选择一个文件开始编辑").text_size(px(16.0)).text_color(move || theme().muted_foreground))
+        .gap(px(10.0))
+        .child(text("从左侧项目树选择一个文件开始编辑").text_size(px(13.0)).text_color(move || theme().muted_foreground))
         .child(btn("打开文件", BtnKind::Tonal, move || c.pick_file()))
 }
 
@@ -1920,8 +2092,11 @@ fn find_bar(ctl: &Ctl) -> impl IntoElement {
         .flex_row()
         .items_center()
         .gap(px(6.0))
-        .px(px(12.0))
-        .py(px(6.0))
+        .px(px(10.0))
+        .py(px(4.0))
+        .bg(move || theme().sidebar)
+        .border_b_1()
+        .border_color(move || theme().border)
         .child(
             text_field(model.with(|m| m.find_query.clone()), "查找")
                 .w(px(220.0))
@@ -2157,18 +2332,19 @@ fn code_editor(ctl: &Ctl) -> impl IntoElement {
 fn bottom_tab_button(ctl: &Ctl, tab: BottomTab, label: impl Fn() -> String + 'static) -> impl IntoElement {
     let model = ctl.model;
     let c = ctl.clone();
+    let active = move || model.with(|m| m.bottom_tab == tab);
     view()
-        .px(px(14.0))
+        .px(px(12.0))
         .h(px(30.0))
-        .rounded(px(15.0))
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .bg(move || if model.with(|m| m.bottom_tab == tab) { theme().secondary } else { theme().muted.opacity(0.0) })
-        .hover(|s| s.bg(move || theme().accent))
-        .active(|s| s.opacity(0.75))
+        .border_b(px(2.0))
+        .border_color(move || if active() { theme().primary } else { theme().primary.opacity(0.0) })
+        .hover(|s| s.bg(move || theme().sidebar_accent))
+        .active(|s| s.bg(move || theme().accent))
         .on_press(move || c.model.update(|m| m.bottom_tab = tab))
-        .child(text(move || label()).text_size(px(13.0)))
+        .child(text(move || label()).text_size(px(12.0)).text_color(move || if active() { theme().foreground } else { theme().muted_foreground }))
 }
 
 fn bottom_panel(ctl: &Ctl) -> impl IntoElement {
@@ -2179,18 +2355,22 @@ fn bottom_panel(ctl: &Ctl) -> impl IntoElement {
     let m1 = model;
     let m2 = model;
     view()
-        .h(px(250.0))
+        .h(px(220.0))
         .flex_col()
-        .rounded(px(24.0))
+        .border_t_1()
+        .border_color(move || theme().border)
         .bg(move || theme().card)
         .overflow_hidden()
         .child(
             view()
                 .flex_row()
                 .items_center()
-                .gap(px(4.0))
-                .px(px(10.0))
-                .py(px(6.0))
+                .gap(px(0.0))
+                .h(px(30.0))
+                .pr(px(6.0))
+                .bg(move || theme().sidebar)
+                .border_b_1()
+                .border_color(move || theme().border)
                 .child(bottom_tab_button(ctl, BottomTab::Output, || "构建输出".into()))
                 .child(bottom_tab_button(ctl, BottomTab::Problems, move || {
                     m1.with(|m| format!("问题 ({e} 错误, {w} 警告)", e = m.error_count(), w = m.warning_count()))
@@ -2213,7 +2393,7 @@ fn bottom_panel(ctl: &Ctl) -> impl IntoElement {
                 BottomTab::Output => scroll()
                     .flex_1()
                     .child(
-                        view().p(px(12.0)).child(
+                        view().px(px(12.0)).py(px(8.0)).child(
                             text(model.with(|m| if m.output.is_empty() { "尚无输出。按 Ctrl+B 构建。".to_string() } else { m.output.clone() }))
                                 .font_family("monospace")
                                 .text_size(px(12.5)),
@@ -2236,7 +2416,7 @@ fn problems_list(ctl: &Ctl) -> impl IntoElement {
         if probs.is_empty() {
             return view()
                 .p(px(16.0))
-                .child(text("没有问题 ✓").text_size(px(13.0)).text_color(move || theme().muted_foreground))
+                .child(text("没有问题").text_size(px(13.0)).text_color(move || theme().muted_foreground))
                 .into_element();
         }
         let ctl = ctl2.clone();
@@ -2254,9 +2434,9 @@ fn problems_list(ctl: &Ctl) -> impl IntoElement {
                     .map(|r| r.display().to_string())
                     .unwrap_or_else(|| d.file.display().to_string());
                 let (icon, _) = match d.severity {
-                    DiagSeverity::Error => ("✖", 0),
-                    DiagSeverity::Warning => ("⚠", 1),
-                    DiagSeverity::Note => ("ℹ", 2),
+                    DiagSeverity::Error => ("error", 0),
+                    DiagSeverity::Warning => ("warning", 1),
+                    DiagSeverity::Note => ("info", 2),
                 };
                 let is_err = d.severity == DiagSeverity::Error;
                 view()
@@ -2265,11 +2445,11 @@ fn problems_list(ctl: &Ctl) -> impl IntoElement {
                     .gap(px(8.0))
                     .px(px(10.0))
                     .py(px(5.0))
-                    .rounded(px(10.0))
+                    .rounded(px(4.0))
                     .cursor_pointer()
                     .hover(|s| s.bg(move || theme().muted))
                     .on_press(move || c.goto(p.clone(), line))
-                    .child(text(icon).text_size(px(12.0)).text_color(move || if is_err { theme().destructive } else { theme().primary }))
+                    .child(ico(icon, 14.0).text_color(move || if is_err { theme().destructive } else { theme().ring }))
                     .child(text(d.message.clone()).text_size(px(12.5)).flex_1().truncate())
                     .child(text(format!("{rel}:{line}:{col}", col = d.column)).text_size(px(12.0)).text_color(move || theme().muted_foreground))
                     .child(text(d.source.clone()).text_size(px(11.0)).text_color(move || theme().muted_foreground))
@@ -2323,28 +2503,56 @@ fn debug_console(ctl: &Ctl) -> impl IntoElement {
 fn status_bar(ctl: &Ctl) -> impl IntoElement {
     let model = ctl.model;
     let c = ctl.clone();
+    let cp = ctl.clone();
     view()
         .flex_row()
+        .flex_shrink_0()
         .items_center()
-        .gap(px(16.0))
-        .h(px(28.0))
-        .px(px(16.0))
-        .child(text(move || model.with(|m| m.status.clone())).text_size(px(12.0)).text_color(move || theme().muted_foreground))
+        .gap(px(12.0))
+        .h(px(24.0))
+        .px(px(10.0))
+        .bg(move || theme().sidebar)
+        .border_t_1()
+        .border_color(move || theme().border)
+        .child(text(move || model.with(|m| m.status.clone())).text_size(px(11.5)).text_color(move || theme().muted_foreground))
         .child(view().flex_1())
         .child(
             view()
+                .flex_row()
+                .items_center()
+                .gap(px(4.0))
+                .h(px(22.0))
+                .px(px(4.0))
+                .rounded(px(3.0))
                 .cursor_pointer()
+                .tooltip(tip("显示问题"))
+                .hover(|s| s.bg(move || theme().sidebar_accent))
+                .active(|s| s.bg(move || theme().accent))
                 .on_press(move || {
                     c.model.update(|m| {
                         m.bottom_open = true;
                         m.bottom_tab = BottomTab::Problems;
                     })
                 })
-                .child(text(move || model.with(|m| format!("✖ {e}  ⚠ {w}", e = m.error_count(), w = m.warning_count()))).text_size(px(12.0)).text_color(move || theme().muted_foreground)),
+                .child(ico("error", 13.0).text_color(move || theme().muted_foreground))
+                .child(text(move || model.with(|m| m.error_count().to_string())).text_size(px(11.5)).text_color(move || theme().muted_foreground))
+                .child(view().w(px(3.0)))
+                .child(ico("warning", 13.0).text_color(move || theme().muted_foreground))
+                .child(text(move || model.with(|m| m.warning_count().to_string())).text_size(px(11.5)).text_color(move || theme().muted_foreground)),
         )
-        .child(text(move || model.with(|m| format!("行 {l}, 列 {c}", l = m.cursor.0, c = m.cursor.1))).text_size(px(12.0)).text_color(move || theme().muted_foreground))
-        .child(text(move || model.with(|m| m.active_tab().map(|t| language_for_path(&t.path).to_uppercase()).unwrap_or_default())).text_size(px(12.0)).text_color(move || theme().muted_foreground))
-        .child(text("UTF-8").text_size(px(12.0)).text_color(move || theme().muted_foreground))
+        .child(text(move || model.with(|m| format!("行 {l}, 列 {c}", l = m.cursor.0, c = m.cursor.1))).text_size(px(11.5)).text_color(move || theme().muted_foreground))
+        .child(text(move || model.with(|m| m.active_tab().map(|t| language_for_path(&t.path).to_uppercase()).unwrap_or_default())).text_size(px(11.5)).text_color(move || theme().muted_foreground))
+        .child(text("UTF-8").text_size(px(11.5)).text_color(move || theme().muted_foreground))
+        .child(
+            view()
+                .cursor_pointer()
+                .px(px(3.0))
+                .rounded(px(3.0))
+                .hover(|s| s.bg(move || theme().sidebar_accent))
+                .active(|s| s.bg(move || theme().accent))
+                .on_press(move || cp.model.update(|m| m.bottom_open = !m.bottom_open))
+                .child(text("面板").text_size(px(11.5)).text_color(move || theme().muted_foreground)),
+        )
 }
 
 fn dialog_overlay(ctl: &Ctl) -> impl IntoElement + use<> {
@@ -2375,13 +2583,15 @@ fn dialog_overlay(ctl: &Ctl) -> impl IntoElement + use<> {
                 view()
                     .w(px(440.0))
                     .flex_col()
-                    .gap(px(16.0))
-                    .p(px(24.0))
-                    .rounded(px(28.0))
+                    .gap(px(12.0))
+                    .p(px(16.0))
+                    .rounded(px(6.0))
+                    .border_1()
+                    .border_color(move || theme().border)
                     .bg(move || theme().popover)
                     .text_color(move || theme().popover_foreground)
                     .on_press(|| {})
-                    .child(text(title).text_size(px(22.0)).font_weight(FontWeight::MEDIUM))
+                    .child(text(title).text_size(px(15.0)).font_weight(FontWeight::MEDIUM))
                     .child(text(if is_delete { format!("确定要删除 “{target_name}” 吗？此操作不可撤销。") } else { hint.to_string() }).text_size(px(14.0)).text_color(move || theme().muted_foreground))
                     .child(if is_delete {
                         view().into_element()
@@ -2407,7 +2617,7 @@ fn dialog_overlay(ctl: &Ctl) -> impl IntoElement + use<> {
                                 view()
                                     .px(px(14.0))
                                     .h(px(34.0))
-                                    .rounded(px(17.0))
+                                    .rounded(px(4.0))
                                     .items_center()
                                     .justify_center()
                                     .cursor_pointer()
