@@ -1,0 +1,51 @@
+{
+  "id": "darwin-clang",
+  "label": "Apple Clang",
+  "family": "clang",
+  "category": "darwin",
+  "options": [
+    {
+      "id": "macos_min",
+      "label": "最低 macOS 版本",
+      "kind": "text",
+      "default": "",
+      "compile": [
+        "-mmacosx-version-min=${value}"
+      ],
+      "link": [
+        "-mmacosx-version-min=${value}"
+      ]
+    },
+    {
+      "id": "arch",
+      "label": "目标架构",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "native",
+          "label": "本机"
+        },
+        {
+          "value": "arm64",
+          "label": "arm64"
+        },
+        {
+          "value": "x86_64",
+          "label": "x86_64"
+        }
+      ],
+      "default": "native",
+      "compile": [
+        "-arch",
+        "${value}"
+      ],
+      "link": [
+        "-arch",
+        "${value}"
+      ],
+      "skip_values": [
+        "native"
+      ]
+    }
+  ]
+}

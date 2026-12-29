@@ -47,7 +47,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config file rpm dpkg-dev \
-            libgtk-4-dev
+            libgtk-4-dev ninja-build
 
       - name: 安装 Rust 工具链
         uses: dtolnay/rust-toolchain@stable
@@ -72,9 +72,13 @@ jobs:
         run: |
           cargo build --release --locked
           mkdir -p build/stage/usr/bin \
+                   build/stage/usr/lib/voiletbuilder \
+                   build/stage/usr/share/doc/voiletbuilder \
                    build/stage/usr/share/applications \
                    build/stage/usr/share/icons/hicolor/256x256/apps
           install -m 0755 target/release/voiletbuilder build/stage/usr/bin/voiletbuilder
+          install -m 0755 "$(command -v ninja)" build/stage/usr/lib/voiletbuilder/ninja
+          install -m 0644 packaging/THIRD_PARTY_LICENSES/NINJA-LICENSE.txt build/stage/usr/share/doc/voiletbuilder/NINJA-LICENSE.txt
           install -m 0644 packaging/voiletbuilder.desktop build/stage/usr/share/applications/voiletbuilder.desktop
           install -m 0644 packaging/voiletbuilder.png build/stage/usr/share/icons/hicolor/256x256/apps/voiletbuilder.png
           if ldd target/release/voiletbuilder | grep -qi webkit; then
@@ -142,8 +146,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p build/deploy dist
+          mkdir -p build/deploy/tools build/deploy/THIRD_PARTY_LICENSES dist
           cp target/x86_64-pc-windows-msvc/release/voiletbuilder.exe build/deploy/voiletbuilder.exe
+          ninja_bin=$(command -v ninja || command -v ninja.exe || true)
+          if [ -z "$ninja_bin" ]; then
+            curl -fsSL -o /tmp/ninja-win.zip https://github.com/ninja-build/ninja/releases/download/v1.12.1/ninja-win.zip
+            7z e -y -o/tmp /tmp/ninja-win.zip ninja.exe
+            ninja_bin=/tmp/ninja.exe
+          fi
+          cp "$ninja_bin" build/deploy/tools/ninja.exe
+          cp packaging/THIRD_PARTY_LICENSES/NINJA-LICENSE.txt build/deploy/THIRD_PARTY_LICENSES/NINJA-LICENSE.txt
 
           (cd build/deploy && 7z a -tzip "../../dist/voiletbuilder-${APP_VERSION}-windows-x86_64-portable.zip" .)
 

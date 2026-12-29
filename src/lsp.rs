@@ -48,10 +48,13 @@ pub struct ClangdClient {
 }
 
 impl ClangdClient {
-    pub fn start(clangd_bin: &Path, root_dir: &Path) -> Result<Arc<Self>> {
-        let mut child = Command::new(clangd_bin)
-            .arg("--background-index")
-            .arg("--clang-tidy=false")
+    pub fn start(clangd_bin: &Path, root_dir: &Path, compile_commands_dir: Option<&Path>) -> Result<Arc<Self>> {
+        let mut cmd = Command::new(clangd_bin);
+        cmd.arg("--background-index").arg("--clang-tidy=false");
+        if let Some(dir) = compile_commands_dir {
+            cmd.arg(format!("--compile-commands-dir={}", dir.display()));
+        }
+        let mut child = cmd
             .current_dir(root_dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

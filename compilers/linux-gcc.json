@@ -1,0 +1,62 @@
+{
+  "id": "linux-gcc",
+  "label": "Linux GCC",
+  "family": "gcc",
+  "category": "linux",
+  "options": [
+    {
+      "id": "pic",
+      "label": "位置无关代码 (-fPIC)",
+      "kind": "bool",
+      "default": false,
+      "on": {
+        "compile": [
+          "-fPIC"
+        ],
+        "link": [
+          "-fPIC"
+        ]
+      },
+      "off": {
+        "compile": [],
+        "link": []
+      }
+    },
+    {
+      "id": "function_sections",
+      "label": "函数/数据分段",
+      "kind": "bool",
+      "default": false,
+      "on": {
+        "compile": [
+          "-ffunction-sections",
+          "-fdata-sections"
+        ],
+        "link": [
+          "-ffunction-sections",
+          "-fdata-sections"
+        ]
+      },
+      "off": {
+        "compile": [],
+        "link": []
+      }
+    },
+    {
+      "id": "gc_sections",
+      "label": "链接时移除未用段 (--gc-sections)",
+      "kind": "bool",
+      "default": false,
+      "on": {
+        "compile": [],
+        "link": [
+          "-Wl,--gc-sections"
+        ]
+      },
+      "off": {
+        "compile": [],
+        "link": []
+      }
+    }
+  ]
+}

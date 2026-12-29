@@ -1,0 +1,186 @@
+{
+  "id": "riscv-none-gcc",
+  "label": "RISC-V GCC (裸机)",
+  "family": "gcc",
+  "category": "mcu-riscv",
+  "options": [
+    {
+      "id": "arch",
+      "label": "ISA (-march)",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "rv32i",
+          "label": "rv32i"
+        },
+        {
+          "value": "rv32im",
+          "label": "rv32im"
+        },
+        {
+          "value": "rv32imc",
+          "label": "rv32imc"
+        },
+        {
+          "value": "rv32imac",
+          "label": "rv32imac"
+        },
+        {
+          "value": "rv32imafc",
+          "label": "rv32imafc"
+        },
+        {
+          "value": "rv32gc",
+          "label": "rv32gc"
+        },
+        {
+          "value": "rv64i",
+          "label": "rv64i"
+        },
+        {
+          "value": "rv64im",
+          "label": "rv64im"
+        },
+        {
+          "value": "rv64imac",
+          "label": "rv64imac"
+        },
+        {
+          "value": "rv64gc",
+          "label": "rv64gc"
+        }
+      ],
+      "default": "rv32imac",
+      "compile": [
+        "-march=${value}"
+      ],
+      "link": [
+        "-march=${value}"
+      ]
+    },
+    {
+      "id": "abi",
+      "label": "ABI (-mabi)",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "ilp32",
+          "label": "ilp32"
+        },
+        {
+          "value": "ilp32f",
+          "label": "ilp32f"
+        },
+        {
+          "value": "ilp32d",
+          "label": "ilp32d"
+        },
+        {
+          "value": "lp64",
+          "label": "lp64"
+        },
+        {
+          "value": "lp64f",
+          "label": "lp64f"
+        },
+        {
+          "value": "lp64d",
+          "label": "lp64d"
+        }
+      ],
+      "default": "ilp32",
+      "compile": [
+        "-mabi=${value}"
+      ],
+      "link": [
+        "-mabi=${value}"
+      ]
+    },
+    {
+      "id": "code_model",
+      "label": "代码模型",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "medlow",
+          "label": "medlow"
+        },
+        {
+          "value": "medany",
+          "label": "medany"
+        }
+      ],
+      "default": "medlow",
+      "compile": [
+        "-mcmodel=${value}"
+      ],
+      "link": [
+        "-mcmodel=${value}"
+      ]
+    },
+    {
+      "id": "linker_script",
+      "label": "链接脚本",
+      "kind": "path",
+      "default": "",
+      "compile": [],
+      "link": [
+        "-T",
+        "${value}"
+      ]
+    },
+    {
+      "id": "specs",
+      "label": "C 库",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "auto",
+          "label": "自动（newlib nosys，否则 picolibc）"
+        },
+        {
+          "value": "default",
+          "label": "工具链默认"
+        },
+        {
+          "value": "nano",
+          "label": "newlib-nano"
+        },
+        {
+          "value": "nosys",
+          "label": "nosys"
+        },
+        {
+          "value": "nano-nosys",
+          "label": "newlib-nano + nosys"
+        },
+        {
+          "value": "picolibc",
+          "label": "picolibc"
+        }
+      ],
+      "default": "auto",
+      "compile": [],
+      "link": []
+    },
+    {
+      "id": "gc_sections",
+      "label": "链接时移除未用段 (--gc-sections)",
+      "kind": "bool",
+      "default": true,
+      "on": {
+        "compile": [
+          "-ffunction-sections",
+          "-fdata-sections"
+        ],
+        "link": [
+          "-Wl,--gc-sections"
+        ]
+      },
+      "off": {
+        "compile": [],
+        "link": []
+      }
+    }
+  ]
+}

@@ -5,6 +5,9 @@ pub mod lsp;
 pub mod project;
 pub mod terminal;
 pub mod toolchain;
+pub mod compilers;
+pub mod vbproj;
+pub mod buildsys;
 pub mod ui;
 
 pub use ui::App;

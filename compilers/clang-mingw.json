@@ -1,0 +1,43 @@
+{
+  "id": "clang-mingw",
+  "label": "Clang (MinGW 运行库)",
+  "family": "clang",
+  "category": "windows",
+  "options": [
+    {
+      "id": "arch",
+      "label": "目标位数",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "64",
+          "label": "64 位"
+        },
+        {
+          "value": "32",
+          "label": "32 位"
+        }
+      ],
+      "default": "64",
+      "compile": [],
+      "link": [],
+      "project_arch": true
+    },
+    {
+      "id": "static_runtime",
+      "label": "静态链接运行库 (-static)",
+      "kind": "bool",
+      "default": false,
+      "on": {
+        "compile": [],
+        "link": [
+          "-static"
+        ]
+      },
+      "off": {
+        "compile": [],
+        "link": []
+      }
+    }
+  ]
+}

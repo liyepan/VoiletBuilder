@@ -33,9 +33,11 @@ Recommends:     gcc, clang, gdb, cmake, make, ninja-build, clang-tools-extra
 %description
 A native C language IDE written in Rust on Native Shell (GTK 4 backend,
 no WebView), with a native desktop interface.
-Features C/C++/CMake/Makefile syntax highlighting, clangd LSP integration,
-GCC/Clang/CMake/Make build runner with clickable diagnostics, GDB/MI2
-debugger, and an integrated terminal.
+Features TOML projects with virtual folders, JSON-described multi-version
+compiler management (Linux native/cross, Windows Clang+MSVC/MinGW, Darwin,
+ARM/RISC-V GCC, SDCC 8051), bundled Ninja incremental builds with
+compile_commands.json, clangd LSP integration, GDB/MI2 debugger, and an
+integrated terminal.
 
 %install
 rm -rf %{buildroot}
@@ -45,6 +47,8 @@ cp -a "$stage"/usr %{buildroot}/usr
 
 %files
 /usr/bin/voiletbuilder
+/usr/lib/voiletbuilder/ninja
+/usr/share/doc/voiletbuilder/NINJA-LICENSE.txt
 /usr/share/applications/voiletbuilder.desktop
 /usr/share/icons/hicolor/256x256/apps/voiletbuilder.png
 

@@ -12,6 +12,10 @@ use nsh_platform_windows as platform;
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn main() -> impl std::process::Termination {
     env_logger::init();
+    let args: Vec<String> = std::env::args().collect();
+    if matches!(args.get(1).map(|a| a.as_str()), Some("--build") | Some("--clean") | Some("--rebuild")) {
+        std::process::exit(voiletbuilder::buildsys::cli(&args[1..]));
+    }
     platform::run_app(
         platform::AppSource::Rust(platform::Root::of::<voiletbuilder::App>()),
         platform::AppOptions {

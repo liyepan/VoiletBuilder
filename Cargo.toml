@@ -1,6 +1,6 @@
 [package]
 name = "voiletbuilder"
-version = "0.3.1"
+version = "0.4.0"
 edition = "2024"
 description = "VoiletBuilder - Native C Language IDE built with Rust and Native Shell"
 license = "MIT"
@@ -25,6 +25,7 @@ parking_lot = "0.12"
 url = "2"
 regex = "1"
 env_logger = "0.11"
+toml = "1.2.3"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 nsh-platform-linux = { version = "0.11.1", default-features = false, features = ["svg", "editor", "term", "highlight"] }

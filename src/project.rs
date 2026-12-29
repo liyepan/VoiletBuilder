@@ -46,6 +46,10 @@ pub struct TreeEntry {
     pub depth: usize,
     pub is_dir: bool,
     pub is_expanded: bool,
+    /// For files shown inside a virtual folder: the id of that folder and the
+    /// path exactly as stored in the project, so removal targets the row acted on.
+    pub virt_folder: Option<String>,
+    pub virt_stored: Option<String>,
 }
 
 /// Detect the C project kind from a workspace directory.
@@ -133,6 +137,8 @@ fn collect_dir_recursive(
             depth,
             is_dir,
             is_expanded,
+            virt_folder: None,
+            virt_stored: None,
         });
         if is_expanded && depth < 12 {
             collect_dir_recursive(&path, depth + 1, expanded, out);

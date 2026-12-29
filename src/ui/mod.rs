@@ -1,6 +1,7 @@
 //! The VoiletBuilder desktop UI.
 
 pub mod model;
+mod project_ui;
 mod icons;
 use icons::ico;
 
@@ -145,9 +146,24 @@ pub fn App() -> impl IntoElement {
         let p = PathBuf::from(arg);
         if p.is_dir() {
             ctl.open_folder(p);
+        } else if p.is_file() && p.file_name().map(|n| n == "voilet.toml").unwrap_or(false) {
+            if let Some(dir) = p.parent() {
+                ctl.open_folder(dir.to_path_buf());
+            }
         } else if p.is_file() {
             ctl.open_file_path(p);
         }
+    }
+    if let Ok(show) = std::env::var("VOILET_SHOW") {
+        ctl.model.update(|m| {
+            m.panel = match show.as_str() {
+                "new-project" => Panel::NewProject,
+                "compilers" => Panel::Compilers,
+                "settings" => Panel::Settings,
+                "substitute" => Panel::Substitute,
+                _ => Panel::None,
+            };
+        });
     }
     if let Ok(theme_env) = std::env::var("VOILET_THEME") {
         if theme_env == "light" {
@@ -224,6 +240,10 @@ pub fn App() -> impl IntoElement {
                 .child(dynamic({
                     let ctl = ctl.clone();
                     move || dialog_overlay(&ctl)
+                }))
+                .child(dynamic({
+                    let ctl = ctl.clone();
+                    move || project_ui::project_panels(&ctl)
                 }))
         }
     };
@@ -302,6 +322,9 @@ impl Ctl {
     fn open_folder(&self, root: PathBuf) {
         let root = root.canonicalize().unwrap_or(root);
         self.sync_editor_text();
+        if self.open_vb_if_present(&root) {
+            return;
+        }
         let kind = detect_project_kind(&root);
         self.model.update(|m| {
             m.root = Some(root.clone());
@@ -326,14 +349,15 @@ impl Ctl {
         }
     }
 
-    fn start_clangd(&self, root: &Path) {
+    pub(super) fn start_clangd(&self, root: &Path) {
         let bin = self.model.with(|m| m.toolchain.clangd.clone()).or_else(|| crate::toolchain::find_in_path("clangd"));
+        let cc_dir = self.model.with(|m| m.vb.as_ref().map(|vb| crate::buildsys::build_dir(vb, vb.active())));
         let mut svc = self.services.borrow_mut();
         if let Some(old) = svc.clangd.take() {
             old.shutdown();
         }
         if let Some(bin) = bin {
-            match ClangdClient::start(&bin, root) {
+            match ClangdClient::start(&bin, root, cc_dir.as_deref()) {
                 Ok(c) => svc.clangd = Some(c),
                 Err(e) => eprintln!("clangd: {e}"),
             }
@@ -515,6 +539,9 @@ impl Ctl {
     // ----- build / run -----
 
     fn build(&self, then_run: bool) {
+        if self.build_vb(then_run, false) {
+            return;
+        }
         if self.model.with(|m| m.building) {
             return;
         }
@@ -603,6 +630,9 @@ impl Ctl {
     }
 
     fn clean(&self) {
+        if self.clean_vb() {
+            return;
+        }
         let plan = self.model.with(|m| m.root.clone().map(|r| (r.clone(), plan_clean(&r, m.kind, &m.toolchain))));
         let Some((root, (prog, args))) = plan else { return };
         let (rx, holder) = spawn_steps(vec![(prog, args)], root, None);
@@ -975,6 +1005,9 @@ impl Ctl {
                     });
                 }
             }
+            DialogKind::NewVirtFolder | DialogKind::RenameVirtFolder | DialogKind::DeleteVirtFolder | DialogKind::RemoveVirtFile | DialogKind::AddVirtFileName => {
+                self.confirm_virt_dialog(&d, &name);
+            }
             DialogKind::Delete => {
                 if let Some(p) = d.target.clone() {
                     if let Err(e) = delete_entry(&p) {
@@ -1251,9 +1284,9 @@ fn welcome(ctl: &Ctl) -> impl IntoElement {
                                         .p(px(16.0))
                                         .gap(px(4.0))
                                         .child(welcome_heading("开始工作"))
-                                        .child(big_action("folderopen", "打开文件夹", "CMake / Makefile / 单文件项目", "Ctrl+O", move || c1.pick_folder()))
+                                        .child(big_action("folderopen", "打开文件夹", "VoiletBuilder 工程 / CMake / Makefile / 单文件", "Ctrl+O", move || c1.pick_folder()))
                                         .child(big_action("filecode", "打开文件", "编辑单个 C 源文件", "", move || c2.pick_file()))
-                                        .child(big_action("fileplus", "新建项目", "使用单文件、Makefile 或 CMake 模板", "", move || c3.open_dialog(DialogKind::NewProject, None)))
+                                        .child(big_action("fileplus", "新建项目", "Windows / Linux / Darwin、Linux 交叉编译、单片机", "", move || c3.show_panel(Panel::NewProject)))
                                         .child(view().flex_1())
                                         .child(
                                             view()
@@ -1305,7 +1338,7 @@ fn welcome(ctl: &Ctl) -> impl IntoElement {
                 .border_color(move || theme().border)
                 .child(text("就绪").text_size(px(11.5)).text_color(move || theme().muted_foreground))
                 .child(view().flex_1())
-                .child(text("CMake · Makefile · 单文件 C").text_size(px(11.5)).text_color(move || theme().muted_foreground)),
+                .child(text("VoiletBuilder 工程 (voilet.toml) · CMake · Makefile · 单文件 C").text_size(px(11.5)).text_color(move || theme().muted_foreground)),
         )
 }
 
@@ -1577,7 +1610,7 @@ fn explorer(ctl: &Ctl) -> impl IntoElement {
     let root_name = model.with(|m| {
         m.root.as_ref().and_then(|r| r.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
     });
-    let kind = model.with(|m| m.kind.label());
+    let kind = model.with(|m| m.vb.as_ref().map(|vb| vb.project.category.label()).unwrap_or_else(|| m.kind.label()));
     let ctl_rows = ctl.clone();
     view()
         .flex_1()
@@ -1603,13 +1636,21 @@ fn explorer(ctl: &Ctl) -> impl IntoElement {
                 .child(
                     view()
                         .flex_row()
-                        .child(icon_button("＋", "新建文件", move || {
-                            let t = c_file.model.with(|m| m.root.clone());
-                            c_file.open_dialog(DialogKind::NewFile, t)
+                        .child(icon_button("＋", "新建文件 / 添加文件", move || {
+                            if c_file.model.with(|m| m.vb.is_some()) {
+                                c_file.add_files_to_folder();
+                            } else {
+                                let t = c_file.model.with(|m| m.root.clone());
+                                c_file.open_dialog(DialogKind::NewFile, t);
+                            }
                         }))
                         .child(icon_button("⊞", "新建文件夹", move || {
-                            let t = c_dir.model.with(|m| m.root.clone());
-                            c_dir.open_dialog(DialogKind::NewFolder, t)
+                            if c_dir.model.with(|m| m.vb.is_some()) {
+                                c_dir.open_dialog(DialogKind::NewVirtFolder, None);
+                            } else {
+                                let t = c_dir.model.with(|m| m.root.clone());
+                                c_dir.open_dialog(DialogKind::NewFolder, t);
+                            }
                         }))
                         .child(icon_button("⟳", "刷新", move || c_refresh.model.update(|m| m.refresh_tree())))
                         .child(icon_button("…", "打开其他文件夹", move || c_open.pick_folder())),
@@ -1630,6 +1671,8 @@ fn explorer(ctl: &Ctl) -> impl IntoElement {
 }
 
 fn tree_row(ctl: Ctl, e: crate::project::TreeEntry, selected: Option<PathBuf>) -> impl IntoElement {
+    let row_virt_folder = e.virt_folder.clone();
+    let row_virt_stored = e.virt_stored.clone();
     let is_sel = selected.as_ref() == Some(&e.path);
     let c = ctl.clone();
     let path = e.path.clone();
@@ -1652,7 +1695,16 @@ fn tree_row(ctl: Ctl, e: crate::project::TreeEntry, selected: Option<PathBuf>) -
         .on_mouse_enter(move |_: &MouseEvent| hovered.set(true))
         .on_mouse_leave(move |_: &MouseEvent| hovered.set(false))
         .on_press(move || {
-            if is_dir {
+            let virt = c.model.with(|m| m.vb.as_ref().and_then(|vb| vb.folder_id_of(&path)));
+            if let Some(id) = virt {
+                c.model.update(|m| {
+                    m.selected_folder = Some(id);
+                    if !m.expanded.remove(&path) {
+                        m.expanded.insert(path.clone());
+                    }
+                    m.refresh_tree();
+                });
+            } else if is_dir {
                 c.model.update(|m| {
                     if !m.expanded.remove(&path) {
                         m.expanded.insert(path.clone());
@@ -1679,11 +1731,39 @@ fn tree_row(ctl: Ctl, e: crate::project::TreeEntry, selected: Option<PathBuf>) -
                 let c_del = ctl.clone();
                 let p1 = action_path.clone();
                 let p2 = action_path.clone();
+                let row_folder = row_virt_folder.clone();
+                let row_stored = row_virt_stored.clone();
                 view()
                     .flex_row()
                     .items_center()
-                    .child(icon_button("edit", "重命名", move || c_ren.open_dialog(DialogKind::Rename, Some(p1.clone()))))
-                    .child(icon_button("trash", "删除", move || c_del.open_dialog(DialogKind::Delete, Some(p2.clone()))))
+                    .child(icon_button("edit", "重命名", move || {
+                        let virt = c_ren.model.with(|m| m.vb.as_ref().and_then(|vb| vb.folder_id_of(&p1)));
+                        if let Some(id) = virt {
+                            c_ren.model.update(|m| m.selected_folder = Some(id));
+                            c_ren.open_dialog(DialogKind::RenameVirtFolder, Some(p1.clone()));
+                        } else if c_ren.model.with(|m| m.vb.is_some()) {
+                            c_ren.status("虚拟文件夹中的文件请在磁盘上重命名后重新添加");
+                        } else {
+                            c_ren.open_dialog(DialogKind::Rename, Some(p1.clone()));
+                        }
+                    }))
+                    .child(icon_button("trash", "删除", move || {
+                        let virt = c_del.model.with(|m| m.vb.as_ref().and_then(|vb| vb.folder_id_of(&p2)));
+                        if let Some(id) = virt {
+                            c_del.model.update(|m| m.selected_folder = Some(id));
+                            c_del.open_dialog(DialogKind::DeleteVirtFolder, Some(p2.clone()));
+                        } else if c_del.model.with(|m| m.vb.is_some()) {
+                            let stored = row_stored.clone().unwrap_or_else(|| c_del.model.with(|m| m.vb.as_ref().unwrap().store_path(&p2)));
+                            let folder = row_folder.clone();
+                            c_del.model.update(|m| {
+                                m.selected_stored = Some(stored);
+                                m.selected_folder = folder;
+                            });
+                            c_del.open_dialog(DialogKind::RemoveVirtFile, Some(p2.clone()));
+                        } else {
+                            c_del.open_dialog(DialogKind::Delete, Some(p2.clone()));
+                        }
+                    }))
                     .into_element()
             } else {
                 view().into_element()
@@ -1923,69 +2003,173 @@ fn action_bar(ctl: &Ctl) -> impl IntoElement {
         .child(tool_btn(Some("stop"), "停止", BtnKind::Text, move || c_stop.stop_all()))
         .child(toolbar_separator())
         .child(tool_btn(Some("clean"), "清理", BtnKind::Text, move || c_clean.clean()))
+        .child(tool_btn(Some("refresh"), "重新构建", BtnKind::Text, {
+            let c = ctl.clone();
+            move || {
+                if c.model.with(|m| m.vb.is_some()) {
+                    c.build_vb(false, true);
+                } else {
+                    c.clean();
+                    c.build(false);
+                }
+            }
+        }))
+        .child(tool_btn(Some("compiler"), "编译器", BtnKind::Text, {
+            let c = ctl.clone();
+            move || c.show_panel(Panel::Compilers)
+        }))
+        .child(tool_btn(Some("buildfile"), "构建设置", BtnKind::Text, {
+            let c = ctl.clone();
+            move || c.show_panel(Panel::Settings)
+        }))
         .child(view().flex_1())
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .p(px(2.0))
-                .rounded(px(4.0))
-                .border_1()
-                .border_color(move || theme().border)
-                .bg(move || theme().card)
-                .children([BuildMode::Debug, BuildMode::Release].into_iter().map(move |mode| {
-                    let c = c_mode.clone();
-                    let chosen = move || model.with(|m| m.config.mode == mode);
-                    view()
-                        .px(px(10.0))
-                        .h(px(22.0))
-                        .rounded(px(3.0))
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .bg(move || if chosen() { theme().secondary } else { theme().muted.opacity(0.0) })
-                        .hover(move |s| s.bg(move || if chosen() { theme().secondary } else { theme().muted }))
-                        .active(|s| s.opacity(0.75))
-                        .on_press(move || c.model.update(|m| m.config.mode = mode))
-                        .child(text(mode.label()).text_size(px(12.0)).text_color(move || if chosen() { theme().secondary_foreground } else { theme().muted_foreground }))
-                })),
-        )
-        .child(
-            view()
-                .flex_row()
-                .gap(px(6.0))
-                .px(px(9.0))
-                .h(px(28.0))
-                .rounded(px(4.0))
-                .border_1()
-                .border_color(move || theme().border)
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .tooltip(tip("切换编译器：auto / gcc / clang"))
-                .bg(move || theme().card)
-                .hover(|s| s.bg(move || theme().muted))
-                .active(|s| s.bg(move || theme().accent))
-                .on_press(move || {
-                    c_cc.model.update(|m| {
-                        m.config.compiler = match m.config.compiler.as_str() {
-                            "auto" => "gcc".into(),
-                            "gcc" => "clang".into(),
-                            _ => "auto".into(),
+        .child(dynamic({
+            let ctl = ctl.clone();
+            let c_mode = c_mode.clone();
+            let c_cc = c_cc.clone();
+            move || {
+                let vb_info = model.with(|m| {
+                    m.vb.as_ref().map(|vb| {
+                        let cfg = vb.active();
+                        let configs: Vec<String> = vb.configs.iter().map(|c| c.name.clone()).collect();
+                        let active = cfg.name.clone();
+                        let bound = match cfg.compiler_kind() {
+                            Some(k) if !cfg.compiler_version.is_empty() => format!("{} {}", k.label(), cfg.compiler_version),
+                            Some(k) => k.label().to_string(),
+                            None => "未绑定编译器".into(),
                         };
-                        m.toolchain = DetectedToolchain::detect();
-                    });
-                })
-                .child(ico("compiler", 14.0).text_color(move || theme().muted_foreground))
-                .child(text(move || model.with(|m| format!("编译器: {c}", c = m.config.compiler))).text_size(px(12.0)))
-                .child(ico("refresh", 12.0).text_color(move || theme().muted_foreground)),
-        )
-        .child(toolbar_separator())
-        .child(
-            view()
-                .px(px(4.0))
-                .child(text(move || model.with(|m| m.toolchain.summary())).text_size(px(12.0)).text_color(move || theme().muted_foreground)),
-        )
+                        (configs, active, bound)
+                    })
+                });
+                if let Some((configs, active, bound)) = vb_info {
+                    let c_open = ctl.clone();
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .p(px(2.0))
+                                .rounded(px(4.0))
+                                .border_1()
+                                .border_color(move || theme().border)
+                                .bg(move || theme().card)
+                                .children(configs.into_iter().map({
+                                    let c_cfg = ctl.clone();
+                                    move |name| {
+                                    let c = c_cfg.clone();
+                                    let chosen = name == active;
+                                    let n2 = name.clone();
+                                    view()
+                                        .px(px(10.0))
+                                        .h(px(22.0))
+                                        .rounded(px(3.0))
+                                        .items_center()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .bg(move || if chosen { theme().secondary } else { theme().muted.opacity(0.0) })
+                                        .hover(move |s| s.bg(move || if chosen { theme().secondary } else { theme().muted }))
+                                        .active(|s| s.opacity(0.75))
+                                        .on_press(move || c.select_config(n2.clone()))
+                                        .child(text(name).text_size(px(12.0)).text_color(move || if chosen { theme().secondary_foreground } else { theme().muted_foreground }))
+                                }})),
+                        )
+                        .child(
+                            view()
+                                .flex_row()
+                                .gap(px(6.0))
+                                .px(px(9.0))
+                                .h(px(28.0))
+                                .rounded(px(4.0))
+                                .border_1()
+                                .border_color(move || theme().border)
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .tooltip(tip("当前构建配置绑定的编译器，点击打开构建设置"))
+                                .bg(move || theme().card)
+                                .hover(|s| s.bg(move || theme().muted))
+                                .active(|s| s.bg(move || theme().accent))
+                                .on_press(move || c_open.show_panel(Panel::Settings))
+                                .child(ico("compiler", 14.0).text_color(move || theme().primary))
+                                .child(text(bound).text_size(px(12.0))),
+                        )
+                        .into_element()
+                } else {
+                    let c_mode = c_mode.clone();
+                    let c_cc = c_cc.clone();
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(4.0))
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .p(px(2.0))
+                                .rounded(px(4.0))
+                                .border_1()
+                                .border_color(move || theme().border)
+                                .bg(move || theme().card)
+                                .children([BuildMode::Debug, BuildMode::Release].into_iter().map(move |mode| {
+                                    let c = c_mode.clone();
+                                    let chosen = move || model.with(|m| m.config.mode == mode);
+                                    view()
+                                        .px(px(10.0))
+                                        .h(px(22.0))
+                                        .rounded(px(3.0))
+                                        .items_center()
+                                        .justify_center()
+                                        .cursor_pointer()
+                                        .bg(move || if chosen() { theme().secondary } else { theme().muted.opacity(0.0) })
+                                        .hover(move |s| s.bg(move || if chosen() { theme().secondary } else { theme().muted }))
+                                        .active(|s| s.opacity(0.75))
+                                        .on_press(move || c.model.update(|m| m.config.mode = mode))
+                                        .child(text(mode.label()).text_size(px(12.0)).text_color(move || if chosen() { theme().secondary_foreground } else { theme().muted_foreground }))
+                                })),
+                        )
+                        .child(
+                            view()
+                                .flex_row()
+                                .gap(px(6.0))
+                                .px(px(9.0))
+                                .h(px(28.0))
+                                .rounded(px(4.0))
+                                .border_1()
+                                .border_color(move || theme().border)
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .tooltip(tip("切换编译器：auto / gcc / clang"))
+                                .bg(move || theme().card)
+                                .hover(|s| s.bg(move || theme().muted))
+                                .active(|s| s.bg(move || theme().accent))
+                                .on_press(move || {
+                                    c_cc.model.update(|m| {
+                                        m.config.compiler = match m.config.compiler.as_str() {
+                                            "auto" => "gcc".into(),
+                                            "gcc" => "clang".into(),
+                                            _ => "auto".into(),
+                                        };
+                                        m.toolchain = DetectedToolchain::detect();
+                                    });
+                                })
+                                .child(ico("compiler", 14.0).text_color(move || theme().muted_foreground))
+                                .child(text(move || model.with(|m| format!("编译器: {c}", c = m.config.compiler))).text_size(px(12.0)))
+                                .child(ico("refresh", 12.0).text_color(move || theme().muted_foreground)),
+                        )
+                        .child(toolbar_separator())
+                        .child(
+                            view()
+                                .px(px(4.0))
+                                .child(text(move || model.with(|m| m.toolchain.summary())).text_size(px(12.0)).text_color(move || theme().muted_foreground)),
+                        )
+                        .into_element()
+                }
+            }
+        }))
 }
 
 fn editor_card(ctl: &Ctl) -> impl IntoElement {
@@ -2567,6 +2751,11 @@ fn dialog_overlay(ctl: &Ctl) -> impl IntoElement + use<> {
         DialogKind::NewFolder => ("新建文件夹", "文件夹名", "创建"),
         DialogKind::Rename => ("重命名", "新名称", "重命名"),
         DialogKind::Delete => ("删除", "确定要删除吗？此操作不可撤销。", "删除"),
+        DialogKind::NewVirtFolder => ("新建虚拟文件夹", "文件夹名", "创建"),
+        DialogKind::RenameVirtFolder => ("重命名虚拟文件夹", "新名称", "重命名"),
+        DialogKind::DeleteVirtFolder => ("删除虚拟文件夹", "只从工程中移除这个虚拟文件夹，不会删除磁盘上的文件。", "移除"),
+        DialogKind::RemoveVirtFile => ("从工程移除文件", "只从虚拟文件夹中移除，不会删除磁盘上的文件。", "移除"),
+        DialogKind::AddVirtFileName => ("添加文件", "文件路径", "添加"),
     };
     let target_name = d.target.as_ref().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let is_new_project = d.kind == DialogKind::NewProject;

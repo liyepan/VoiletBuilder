@@ -15,6 +15,15 @@ use std::sync::mpsc::{self, Receiver};
 pub const THEME_JSON: &str = include_str!("../../theme.json");
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Panel {
+    None,
+    NewProject,
+    Compilers,
+    Settings,
+    Substitute,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RailItem {
     Explorer,
     Search,
@@ -51,6 +60,11 @@ impl Tab {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DialogKind {
     NewProject,
+    NewVirtFolder,
+    RenameVirtFolder,
+    DeleteVirtFolder,
+    RemoveVirtFile,
+    AddVirtFileName,
     NewFile,
     NewFolder,
     Rename,
@@ -114,6 +128,24 @@ pub struct Model {
     pub editor_epoch: u64,
     pub pending_goto: Option<u32>,
     pub term_started: bool,
+    pub vb: Option<crate::vbproj::VbProject>,
+    pub compilers: crate::compilers::CompilerRegistry,
+    pub panel: Panel,
+    pub np_name: String,
+    pub np_dir: String,
+    pub np_category: crate::vbproj::Category,
+    pub np_arch: String,
+    pub np_compiler: String,
+    pub cm_kind: crate::compilers::CompilerType,
+    pub cm_path: String,
+    pub cm_sysroot: String,
+    pub cm_msvc: String,
+    pub cm_sdk: String,
+    pub cm_mingw: String,
+    pub cm_message: String,
+    pub selected_folder: Option<String>,
+    pub selected_stored: Option<String>,
+    pub substitute_then_run: bool,
 }
 
 impl Default for Model {
@@ -159,6 +191,37 @@ impl Default for Model {
             editor_epoch: 0,
             pending_goto: None,
             term_started: false,
+            vb: None,
+            compilers: crate::compilers::CompilerRegistry::load(),
+            panel: Panel::None,
+            np_name: "hello_c".into(),
+            np_dir: std::env::var_os("HOME")
+                .map(|h| PathBuf::from(h).join("VoiletProjects"))
+                .unwrap_or_else(|| PathBuf::from("VoiletProjects"))
+                .to_string_lossy()
+                .to_string(),
+            np_category: crate::vbproj::Category::offered_on_host()[0],
+            np_arch: crate::vbproj::Category::offered_on_host()[0].arches()[0].into(),
+            np_compiler: {
+                let reg = crate::compilers::CompilerRegistry::load();
+                let cat = crate::vbproj::Category::offered_on_host()[0];
+                let allowed = cat.compiler_types();
+                reg.compilers
+                    .iter()
+                    .find(|c| allowed.contains(&c.kind))
+                    .map(|c| format!("{}|{}", c.kind.id(), c.version))
+                    .unwrap_or_default()
+            },
+            cm_kind: crate::compilers::CompilerType::LinuxGcc,
+            cm_path: String::new(),
+            cm_sysroot: String::new(),
+            cm_msvc: String::new(),
+            cm_sdk: String::new(),
+            cm_mingw: String::new(),
+            cm_message: String::new(),
+            selected_folder: None,
+            selected_stored: None,
+            substitute_then_run: false,
         }
     }
 }
@@ -169,6 +232,10 @@ impl Model {
     }
 
     pub fn refresh_tree(&mut self) {
+        if let Some(vb) = &self.vb {
+            self.tree = vb.tree_entries(&self.expanded);
+            return;
+        }
         self.tree = match &self.root {
             Some(root) => collect_tree_entries(root, &self.expanded),
             None => Vec::new(),

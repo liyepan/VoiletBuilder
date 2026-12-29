@@ -1,0 +1,98 @@
+{
+  "id": "sdcc",
+  "label": "SDCC (8051)",
+  "family": "sdcc",
+  "category": "mcu-8051",
+  "options": [
+    {
+      "id": "memory_model",
+      "label": "内存模型",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "small",
+          "label": "small"
+        },
+        {
+          "value": "medium",
+          "label": "medium"
+        },
+        {
+          "value": "large",
+          "label": "large"
+        },
+        {
+          "value": "huge",
+          "label": "huge"
+        }
+      ],
+      "default": "small",
+      "compile": [
+        "--model-${value}"
+      ],
+      "link": [
+        "--model-${value}"
+      ]
+    },
+    {
+      "id": "iram_size",
+      "label": "IRAM 大小",
+      "kind": "text",
+      "default": "",
+      "compile": [
+        "--iram-size",
+        "${value}"
+      ],
+      "link": [
+        "--iram-size",
+        "${value}"
+      ]
+    },
+    {
+      "id": "xram_size",
+      "label": "XRAM 大小",
+      "kind": "text",
+      "default": "",
+      "compile": [
+        "--xram-size",
+        "${value}"
+      ],
+      "link": [
+        "--xram-size",
+        "${value}"
+      ]
+    },
+    {
+      "id": "code_size",
+      "label": "代码区大小",
+      "kind": "text",
+      "default": "",
+      "compile": [
+        "--code-size",
+        "${value}"
+      ],
+      "link": [
+        "--code-size",
+        "${value}"
+      ]
+    },
+    {
+      "id": "stack_auto",
+      "label": "自动变量放栈上 (--stack-auto)",
+      "kind": "bool",
+      "default": false,
+      "on": {
+        "compile": [
+          "--stack-auto"
+        ],
+        "link": [
+          "--stack-auto"
+        ]
+      },
+      "off": {
+        "compile": [],
+        "link": []
+      }
+    }
+  ]
+}

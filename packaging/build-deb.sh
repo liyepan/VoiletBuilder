@@ -29,9 +29,11 @@ Recommends: gcc, clang, gdb, cmake, make, ninja-build, clangd
 Description: VoiletBuilder - C Language IDE (Rust + Native Shell)
  A native C language IDE written in Rust on Native Shell (GTK 4 backend,
  no WebView), with a native desktop interface.
- Features C/C++/CMake/Makefile syntax highlighting, clangd LSP integration,
- GCC/Clang/CMake/Make build runner with clickable diagnostics, GDB/MI2
- debugger, and an integrated terminal.
+ Features TOML projects with virtual folders, JSON-described multi-version
+ compiler management (Linux native/cross, Windows Clang+MSVC/MinGW, Darwin,
+ ARM/RISC-V GCC, SDCC 8051), bundled Ninja incremental builds with
+ compile_commands.json, clangd LSP integration, GDB/MI2 debugger, and an
+ integrated terminal.
 EOF
 
 mkdir -p "$out"

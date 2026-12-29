@@ -1,0 +1,59 @@
+{
+  "id": "linux-cross-clang",
+  "label": "Linux 交叉 Clang",
+  "family": "clang",
+  "category": "linux-cross",
+  "options": [
+    {
+      "id": "target_arch",
+      "label": "目标架构",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "x86",
+          "label": "x86 (32 位)"
+        },
+        {
+          "value": "x86_64",
+          "label": "x86_64"
+        },
+        {
+          "value": "arm",
+          "label": "ARM (32 位)"
+        },
+        {
+          "value": "aarch64",
+          "label": "AArch64"
+        },
+        {
+          "value": "riscv32",
+          "label": "RISC-V 32"
+        },
+        {
+          "value": "riscv64",
+          "label": "RISC-V 64"
+        }
+      ],
+      "default": "aarch64",
+      "compile": [],
+      "link": [],
+      "project_arch": true
+    },
+    {
+      "id": "static",
+      "label": "静态链接 (-static)",
+      "kind": "bool",
+      "default": false,
+      "on": {
+        "compile": [],
+        "link": [
+          "-static"
+        ]
+      },
+      "off": {
+        "compile": [],
+        "link": []
+      }
+    }
+  ]
+}

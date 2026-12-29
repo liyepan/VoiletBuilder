@@ -1,0 +1,45 @@
+{
+  "id": "clang-msvc",
+  "label": "Clang (MSVC 运行库)",
+  "family": "clang",
+  "category": "windows",
+  "options": [
+    {
+      "id": "arch",
+      "label": "目标位数",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "64",
+          "label": "64 位"
+        },
+        {
+          "value": "32",
+          "label": "32 位"
+        }
+      ],
+      "default": "64",
+      "compile": [],
+      "link": [],
+      "project_arch": true
+    },
+    {
+      "id": "runtime",
+      "label": "运行库",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "dynamic",
+          "label": "动态 /MD"
+        },
+        {
+          "value": "static",
+          "label": "静态 /MT"
+        }
+      ],
+      "default": "dynamic",
+      "compile": [],
+      "link": []
+    }
+  ]
+}

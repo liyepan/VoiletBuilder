@@ -1,0 +1,203 @@
+{
+  "id": "arm-none-eabi-gcc",
+  "label": "ARM GCC (arm-none-eabi-gcc)",
+  "family": "gcc",
+  "category": "mcu-arm",
+  "options": [
+    {
+      "id": "cpu",
+      "label": "CPU 内核",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "cortex-m0",
+          "label": "cortex-m0"
+        },
+        {
+          "value": "cortex-m0plus",
+          "label": "cortex-m0plus"
+        },
+        {
+          "value": "cortex-m3",
+          "label": "cortex-m3"
+        },
+        {
+          "value": "cortex-m4",
+          "label": "cortex-m4"
+        },
+        {
+          "value": "cortex-m7",
+          "label": "cortex-m7"
+        },
+        {
+          "value": "cortex-m23",
+          "label": "cortex-m23"
+        },
+        {
+          "value": "cortex-m33",
+          "label": "cortex-m33"
+        },
+        {
+          "value": "cortex-m55",
+          "label": "cortex-m55"
+        },
+        {
+          "value": "cortex-m85",
+          "label": "cortex-m85"
+        },
+        {
+          "value": "cortex-a7",
+          "label": "cortex-a7"
+        },
+        {
+          "value": "cortex-a9",
+          "label": "cortex-a9"
+        }
+      ],
+      "default": "cortex-m4",
+      "compile": [
+        "-mcpu=${value}"
+      ],
+      "link": [
+        "-mcpu=${value}"
+      ]
+    },
+    {
+      "id": "fpu",
+      "label": "FPU",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "none",
+          "label": "无"
+        },
+        {
+          "value": "fpv4-sp-d16",
+          "label": "fpv4-sp-d16"
+        },
+        {
+          "value": "fpv5-sp-d16",
+          "label": "fpv5-sp-d16"
+        },
+        {
+          "value": "fpv5-d16",
+          "label": "fpv5-d16"
+        }
+      ],
+      "default": "none",
+      "compile": [
+        "-mfpu=${value}"
+      ],
+      "link": [
+        "-mfpu=${value}"
+      ],
+      "skip_values": [
+        "none"
+      ]
+    },
+    {
+      "id": "float_abi",
+      "label": "浮点 ABI",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "soft",
+          "label": "soft"
+        },
+        {
+          "value": "softfp",
+          "label": "softfp"
+        },
+        {
+          "value": "hard",
+          "label": "hard"
+        }
+      ],
+      "default": "soft",
+      "compile": [
+        "-mfloat-abi=${value}"
+      ],
+      "link": [
+        "-mfloat-abi=${value}"
+      ]
+    },
+    {
+      "id": "thumb",
+      "label": "Thumb 指令集",
+      "kind": "bool",
+      "default": true,
+      "on": {
+        "compile": [
+          "-mthumb"
+        ],
+        "link": [
+          "-mthumb"
+        ]
+      },
+      "off": {
+        "compile": [
+          "-marm"
+        ],
+        "link": [
+          "-marm"
+        ]
+      }
+    },
+    {
+      "id": "linker_script",
+      "label": "链接脚本",
+      "kind": "path",
+      "default": "",
+      "compile": [],
+      "link": [
+        "-T",
+        "${value}"
+      ]
+    },
+    {
+      "id": "specs",
+      "label": "C 库",
+      "kind": "choice",
+      "choices": [
+        {
+          "value": "default",
+          "label": "默认"
+        },
+        {
+          "value": "nano",
+          "label": "newlib-nano"
+        },
+        {
+          "value": "nosys",
+          "label": "nosys"
+        },
+        {
+          "value": "nano-nosys",
+          "label": "newlib-nano + nosys"
+        }
+      ],
+      "default": "nosys",
+      "compile": [],
+      "link": []
+    },
+    {
+      "id": "gc_sections",
+      "label": "链接时移除未用段 (--gc-sections)",
+      "kind": "bool",
+      "default": true,
+      "on": {
+        "compile": [
+          "-ffunction-sections",
+          "-fdata-sections"
+        ],
+        "link": [
+          "-Wl,--gc-sections"
+        ]
+      },
+      "off": {
+        "compile": [],
+        "link": []
+      }
+    }
+  ]
+}
