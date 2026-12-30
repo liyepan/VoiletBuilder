@@ -163,7 +163,7 @@ jobs:
 
           (cd build/deploy && 7z a -tzip "../../dist/voiletbuilder-${APP_VERSION}-windows-x86_64-portable.zip" .)
 
-          makensis \
+          makensis -INPUTCHARSET UTF8 \
             -DAPP_VERSION="${APP_VERSION}" \
             -DDEPLOY_DIR="$(cygpath -w "$PWD/build/deploy")" \
             -DICON_FILE="$(cygpath -w "$PWD/packaging/voiletbuilder.ico")" \
