@@ -1,6 +1,6 @@
 [package]
 name = "voiletbuilder"
-version = "0.4.2"
+version = "0.4.3"
 edition = "2024"
 description = "VoiletBuilder - Native C Language IDE built with Rust and Native Shell"
 license = "MIT"
@@ -41,3 +41,6 @@ opt-level = 3
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+[build-dependencies]
+winresource = "0.1"
