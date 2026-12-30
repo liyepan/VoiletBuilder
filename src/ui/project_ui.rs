@@ -29,7 +29,9 @@ impl Ctl {
                     m.status = format!("已打开工程 {}", root.display());
                 });
                 self.start_clangd(&root);
-                self.restart_terminal();
+                if self.services.borrow().term.is_some() {
+                    self.restart_terminal();
+                }
                 let main = root.join("src/main.c");
                 if main.is_file() {
                     self.open_file_path(main);

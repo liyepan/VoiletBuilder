@@ -1,6 +1,6 @@
 [package]
 name = "voiletbuilder"
-version = "0.4.3"
+version = "0.4.4"
 edition = "2024"
 description = "VoiletBuilder - Native C Language IDE built with Rust and Native Shell"
 license = "MIT"
@@ -17,7 +17,7 @@ path = "src/main.rs"
 [dependencies]
 nsh-core = "0.11.1"
 nsh-base = "0.11.1"
-portable-pty = "0.9"
+portable-pty = "0.8.1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 anyhow = "1"

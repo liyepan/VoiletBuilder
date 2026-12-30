@@ -27,7 +27,10 @@ impl PtyTerminal {
             .context("打开 PTY 失败")?;
 
         let shell = if cfg!(windows) {
-            std::env::var("COMSPEC").unwrap_or_else(|_| "cmd.exe".to_string())
+            std::env::var("COMSPEC")
+                .ok()
+                .filter(|s| !s.trim().is_empty() && Path::new(s).is_file())
+                .unwrap_or_else(|| "cmd.exe".to_string())
         } else {
             std::env::var("SHELL")
                 .ok()

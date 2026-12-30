@@ -215,7 +215,18 @@ pub fn App() -> impl IntoElement {
         let c = ctl.clone();
         on_key("f12", move |_| c.goto_definition_at_cursor());
         let c = ctl.clone();
-        on_key("mod+j", move |_| c.model.update(|m| m.bottom_open = !m.bottom_open));
+        on_key("mod+j", move |_| {
+            let mut need_term = false;
+            c.model.update(|m| {
+                m.bottom_open = !m.bottom_open;
+                if m.bottom_open && m.bottom_tab == BottomTab::Terminal {
+                    need_term = true;
+                }
+            });
+            if need_term {
+                c.ensure_terminal();
+            }
+        });
     }
 
     let content = {
@@ -227,16 +238,22 @@ pub fn App() -> impl IntoElement {
                 .flex_row()
                 .bg(move || theme().background)
                 .text_color(move || theme().foreground)
-                .child(dynamic({
-                    let ctl = ctl.clone();
-                    move || {
-                        if ctl.model.with(|m| m.root.is_none() && m.tabs.is_empty()) {
-                            welcome(&ctl).into_element()
-                        } else {
-                            workspace(&ctl).into_element()
-                        }
-                    }
-                }))
+                .child(
+                    when(
+                        {
+                            let model = ctl.model;
+                            move || model.with(|m| m.root.is_none() && m.tabs.is_empty())
+                        },
+                        {
+                            let ctl = ctl.clone();
+                            move || welcome(&ctl).into_element()
+                        },
+                    )
+                    .otherwise({
+                        let ctl = ctl.clone();
+                        move || workspace(&ctl).into_element()
+                    }),
+                )
                 .child(dynamic({
                     let ctl = ctl.clone();
                     move || dialog_overlay(&ctl)
@@ -337,7 +354,9 @@ impl Ctl {
             m.status = format!("已打开 {name}（{kind}）", name = root.display(), kind = kind.label());
         });
         self.start_clangd(&root);
-        self.restart_terminal();
+        if self.services.borrow().term.is_some() {
+            self.restart_terminal();
+        }
         // Open the main source file automatically.
         let candidates = ["src/main.c", "main.c", "src/app.c"];
         for cand in candidates {
@@ -791,6 +810,8 @@ impl Ctl {
         if let Some(t) = svc.term.take() {
             t.kill();
         }
+        svc.term_rx = None;
+        svc.term_buf.clear();
         match PtyTerminal::spawn(&cwd, 100, 24) {
             Ok(t) => {
                 svc.term_rx = t.take_output();
@@ -799,11 +820,19 @@ impl Ctl {
                 if let Some(api) = self.terminal() {
                     api.reset();
                 }
-                self.model.update(|m| m.term_started = true);
+                self.model.update(|m| {
+                    m.term_started = true;
+                    m.term_error = None;
+                });
             }
             Err(e) => {
                 drop(svc);
-                self.status(format!("无法启动终端: {e}"));
+                let msg = format!("无法启动终端: {e:#}");
+                self.model.update(|m| {
+                    m.term_started = false;
+                    m.term_error = Some(msg.clone());
+                    m.status = msg;
+                });
             }
         }
     }
@@ -1083,22 +1112,34 @@ impl Ctl {
             }
         }
 
-        // Terminal output.
-        let mut chunks: Vec<Vec<u8>> = Vec::new();
-        {
-            let svc = self.services.borrow();
+        // Terminal output: buffer while the terminal view is not yet mounted so
+        // initial prompts and ConPTY startup sequences are never dropped.
+        let pending_term: Option<Vec<u8>> = {
+            let mut svc_guard = self.services.borrow_mut();
+            let svc = &mut *svc_guard;
             if let Some(rx) = &svc.term_rx {
                 while let Ok(c) = rx.try_recv() {
-                    chunks.push(c);
+                    const MAX_BUF: usize = 256 * 1024;
+                    if svc.term_buf.len() + c.len() <= MAX_BUF {
+                        svc.term_buf.extend_from_slice(&c);
+                    } else if c.len() < MAX_BUF {
+                        let drop_n = (svc.term_buf.len() + c.len()).saturating_sub(MAX_BUF);
+                        svc.term_buf.drain(..drop_n);
+                        svc.term_buf.extend_from_slice(&c);
+                    } else {
+                        svc.term_buf.clear();
+                        svc.term_buf.extend_from_slice(&c[c.len() - MAX_BUF..]);
+                    }
                 }
             }
-        }
-        if !chunks.is_empty() {
-            if let Some(api) = self.terminal() {
-                for c in chunks {
-                    api.write_bytes(&c);
-                }
+            if !svc.term_buf.is_empty() && self.terminal().is_some() {
+                Some(std::mem::take(&mut svc.term_buf))
+            } else {
+                None
             }
+        };
+        if let (Some(bytes), Some(api)) = (pending_term, self.terminal()) {
+            api.write_bytes(&bytes);
         }
 
         // clangd diagnostics.
@@ -1393,32 +1434,32 @@ fn workspace(ctl: &Ctl) -> impl IntoElement {
                 .min_h(px(0.0))
                 .flex_row()
                 .child(nav_rail(ctl))
-                .child(dynamic({
-                    let ctl = ctl.clone();
-                    move || {
-                        if ctl.model.with(|m| m.sidebar_open) {
-                            sidebar(&ctl).into_element()
-                        } else {
-                            view().into_element()
-                        }
-                    }
-                }))
+                .child(when(
+                    {
+                        let model = ctl.model;
+                        move || model.with(|m| m.sidebar_open)
+                    },
+                    {
+                        let ctl = ctl.clone();
+                        move || sidebar(&ctl).into_element()
+                    },
+                ))
                 .child(
                     view()
                         .flex_1()
                         .min_w(px(0.0))
                         .flex_col()
                         .child(editor_card(ctl))
-                        .child(dynamic({
-                            let ctl = ctl.clone();
-                            move || {
-                                if ctl.model.with(|m| m.bottom_open) {
-                                    bottom_panel(&ctl).into_element()
-                                } else {
-                                    view().into_element()
-                                }
-                            }
-                        })),
+                        .child(when(
+                            {
+                                let model = ctl.model;
+                                move || model.with(|m| m.bottom_open)
+                            },
+                            {
+                                let ctl = ctl.clone();
+                                move || bottom_panel(&ctl).into_element()
+                            },
+                        )),
                 ),
         )
         .child(status_bar(ctl))
@@ -1543,12 +1584,9 @@ fn nav_rail(ctl: &Ctl) -> impl IntoElement {
 }
 
 fn sidebar(ctl: &Ctl) -> impl IntoElement {
-    let rail = ctl.model.with(|m| m.rail);
-    let body = match rail {
-        RailItem::Explorer => explorer(ctl).into_element(),
-        RailItem::Search => search_panel(ctl).into_element(),
-        RailItem::Debug => debug_panel(ctl).into_element(),
-    };
+    let model = ctl.model;
+    let rail = computed(move || model.with(|m| m.rail));
+    let ctl2 = ctl.clone();
     view()
         .w(px(250.0))
         .flex_shrink_0()
@@ -1557,7 +1595,14 @@ fn sidebar(ctl: &Ctl) -> impl IntoElement {
         .border_r_1()
         .border_color(move || theme().border)
         .overflow_hidden()
-        .child(body)
+        .child(dynamic(move || {
+            let r = rail.get();
+            untracked(|| match r {
+                RailItem::Explorer => explorer(&ctl2).into_element(),
+                RailItem::Search => search_panel(&ctl2).into_element(),
+                RailItem::Debug => debug_panel(&ctl2).into_element(),
+            })
+        }))
 }
 
 fn panel_title(title: impl Into<SharedString>) -> impl IntoElement {
@@ -2173,6 +2218,8 @@ fn action_bar(ctl: &Ctl) -> impl IntoElement {
 }
 
 fn editor_card(ctl: &Ctl) -> impl IntoElement {
+    let model = ctl.model;
+    let ed_key = computed(move || model.with(|m| (m.active.is_some(), m.editor_epoch)));
     view()
         .flex_1()
         .min_h(px(0.0))
@@ -2180,27 +2227,24 @@ fn editor_card(ctl: &Ctl) -> impl IntoElement {
         .bg(move || theme().card)
         .overflow_hidden()
         .child(tab_bar(ctl))
+        .child(when(
+            move || model.with(|m| m.find_open),
+            {
+                let ctl = ctl.clone();
+                move || find_bar(&ctl).into_element()
+            },
+        ))
         .child(dynamic({
             let ctl = ctl.clone();
             move || {
-                if ctl.model.with(|m| m.find_open) {
-                    find_bar(&ctl).into_element()
-                } else {
-                    view().into_element()
-                }
-            }
-        }))
-        .child(dynamic({
-            let ctl = ctl.clone();
-            move || {
-                if ctl.model.with(|m| {
-                    let _ = m.editor_epoch;
-                    m.active.is_some()
-                }) {
-                    code_editor(&ctl).into_element()
-                } else {
-                    empty_editor(&ctl).into_element()
-                }
+                let (has_active, _epoch) = ed_key.get();
+                untracked(|| {
+                    if has_active {
+                        code_editor(&ctl).into_element()
+                    } else {
+                        empty_editor(&ctl).into_element()
+                    }
+                })
             }
         }))
 }
@@ -2333,7 +2377,7 @@ fn completion_kind(k: u64) -> EditorCompletionKind {
 }
 
 fn code_editor(ctl: &Ctl) -> impl IntoElement {
-    let (path, value, epoch) = ctl.model.with(|m| {
+    let (path, value, _epoch) = ctl.model.with(|m| {
         let t = m.active_tab().cloned();
         (t.as_ref().map(|t| t.path.clone()), t.map(|t| t.text).unwrap_or_default(), m.editor_epoch)
     });
@@ -2341,66 +2385,72 @@ fn code_editor(ctl: &Ctl) -> impl IntoElement {
     let lang = if lang == "make" { "makefile" } else { lang };
 
     let model = ctl.model;
-    let diagnostics = model.with(|m| {
-        let Some(p) = &path else { return Vec::new() };
-        let mut out = Vec::new();
-        let mut all: Vec<CompilerDiagnostic> = m.compiler_diags.iter().filter(|d| &d.file == p).cloned().collect();
-        if let Some(l) = m.lsp_diags.get(p) {
-            all.extend(l.iter().cloned());
-        }
-        for d in all {
-            let line = d.line.saturating_sub(1) as u32;
-            let col = d.column.saturating_sub(1) as u32;
-            let mut diag = EditorDiagnostic::default();
-            diag.range = EditorRange::new(EditorPosition::new(line, col), EditorPosition::new(line, col + 1));
-            diag.severity = severity_of(d.severity);
-            diag.message = d.message.clone().into();
-            diag.source = Some(d.source.clone().into());
-            out.push(diag);
-        }
-        out
-    });
-
-    let decorations = model.with(|m| {
-        let mut out = Vec::new();
-        let Some(p) = &path else { return out };
-        for (bp, line) in &m.breakpoints {
-            if bp == p {
-                let l = line.saturating_sub(1) as u32;
-                let mut mark = EditorGutterMark::default();
-                mark.class = Some("bg-red-500 rounded-full".into());
-                let mut dec = EditorDecoration::default();
-                dec.range = EditorRange::new(EditorPosition::new(l, 0), EditorPosition::new(l, 0));
-                dec.gutter = Some(mark);
-                out.push(dec);
+    let path_diag = path.clone();
+    let diagnostics = move || {
+        model.with(|m| {
+            let Some(p) = &path_diag else { return Vec::new() };
+            let mut out = Vec::new();
+            let mut all: Vec<CompilerDiagnostic> = m.compiler_diags.iter().filter(|d| &d.file == p).cloned().collect();
+            if let Some(l) = m.lsp_diags.get(p) {
+                all.extend(l.iter().cloned());
             }
-        }
-        if let Some((f, l)) = &m.debug_location {
-            if f == p {
-                let l = l.saturating_sub(1) as u32;
-                let mut mark = EditorGutterMark::default();
-                mark.class = Some("bg-amber-500".into());
-                let mut dec = EditorDecoration::default();
-                dec.range = EditorRange::new(EditorPosition::new(l, 0), EditorPosition::new(l, 0));
-                dec.line_class = Some("bg-amber-200/60".into());
-                dec.gutter = Some(mark);
-                out.push(dec);
+            for d in all {
+                let line = d.line.saturating_sub(1) as u32;
+                let col = d.column.saturating_sub(1) as u32;
+                let mut diag = EditorDiagnostic::default();
+                diag.range = EditorRange::new(EditorPosition::new(line, col), EditorPosition::new(line, col + 1));
+                diag.severity = severity_of(d.severity);
+                diag.message = d.message.clone().into();
+                diag.source = Some(d.source.clone().into());
+                out.push(diag);
             }
-        }
-        out
-    });
+            out
+        })
+    };
 
-    let search = model.with(|m| {
-        if m.find_open && !m.find_query.is_empty() {
-            {
+    let path_dec = path.clone();
+    let decorations = move || {
+        model.with(|m| {
+            let mut out = Vec::new();
+            let Some(p) = &path_dec else { return out };
+            for (bp, line) in &m.breakpoints {
+                if bp == p {
+                    let l = line.saturating_sub(1) as u32;
+                    let mut mark = EditorGutterMark::default();
+                    mark.class = Some("bg-red-500 rounded-full".into());
+                    let mut dec = EditorDecoration::default();
+                    dec.range = EditorRange::new(EditorPosition::new(l, 0), EditorPosition::new(l, 0));
+                    dec.gutter = Some(mark);
+                    out.push(dec);
+                }
+            }
+            if let Some((f, l)) = &m.debug_location {
+                if f == p {
+                    let l = l.saturating_sub(1) as u32;
+                    let mut mark = EditorGutterMark::default();
+                    mark.class = Some("bg-amber-500".into());
+                    let mut dec = EditorDecoration::default();
+                    dec.range = EditorRange::new(EditorPosition::new(l, 0), EditorPosition::new(l, 0));
+                    dec.line_class = Some("bg-amber-200/60".into());
+                    dec.gutter = Some(mark);
+                    out.push(dec);
+                }
+            }
+            out
+        })
+    };
+
+    let search = move || {
+        model.with(|m| {
+            if m.find_open && !m.find_query.is_empty() {
                 let mut s = EditorSearch::default();
                 s.query = m.find_query.clone().into();
                 Some(s)
+            } else {
+                None
             }
-        } else {
-            None
-        }
-    });
+        })
+    };
 
     let c_change = ctl.clone();
     let c_bp = ctl.clone();
@@ -2527,7 +2577,12 @@ fn bottom_tab_button(ctl: &Ctl, tab: BottomTab, label: impl Fn() -> String + 'st
         .border_color(move || if active() { theme().primary } else { theme().primary.opacity(0.0) })
         .hover(|s| s.bg(move || theme().sidebar_accent))
         .active(|s| s.bg(move || theme().accent))
-        .on_press(move || c.model.update(|m| m.bottom_tab = tab))
+        .on_press(move || {
+            if tab == BottomTab::Terminal {
+                c.ensure_terminal();
+            }
+            c.model.update(|m| m.bottom_tab = tab);
+        })
         .child(text(move || label()).text_size(px(12.0)).text_color(move || if active() { theme().foreground } else { theme().muted_foreground }))
 }
 
@@ -2537,7 +2592,7 @@ fn bottom_panel(ctl: &Ctl) -> impl IntoElement {
     let c_clear = ctl.clone();
     let c_restart = ctl.clone();
     let m1 = model;
-    let m2 = model;
+    let btab = computed(move || model.with(|m| m.bottom_tab));
     view()
         .h(px(220.0))
         .flex_col()
@@ -2573,20 +2628,23 @@ fn bottom_panel(ctl: &Ctl) -> impl IntoElement {
         )
         .child(dynamic({
             let ctl = ctl.clone();
-            move || match model.with(|m| m.bottom_tab) {
-                BottomTab::Output => scroll()
-                    .flex_1()
-                    .child(
-                        view().px(px(12.0)).py(px(8.0)).child(
-                            text(model.with(|m| if m.output.is_empty() { "尚无输出。按 Ctrl+B 构建。".to_string() } else { m.output.clone() }))
-                                .font_family("monospace")
-                                .text_size(px(12.5)),
-                        ),
-                    )
-                    .into_element(),
-                BottomTab::Problems => problems_list(&ctl).into_element(),
-                BottomTab::Terminal => terminal_view(&ctl).into_element(),
-                BottomTab::DebugConsole => debug_console(&ctl).into_element(),
+            move || {
+                let tab = btab.get();
+                untracked(|| match tab {
+                    BottomTab::Output => scroll()
+                        .flex_1()
+                        .child(
+                            view().px(px(12.0)).py(px(8.0)).child(
+                                text(move || model.with(|m| if m.output.is_empty() { "尚无输出。按 Ctrl+B 构建。".to_string() } else { m.output.clone() }))
+                                    .font_family("monospace")
+                                    .text_size(px(12.5)),
+                            ),
+                        )
+                        .into_element(),
+                    BottomTab::Problems => problems_list(&ctl).into_element(),
+                    BottomTab::Terminal => terminal_view(&ctl).into_element(),
+                    BottomTab::DebugConsole => debug_console(&ctl).into_element(),
+                })
             }
         }))
 }
@@ -2645,22 +2703,59 @@ fn problems_list(ctl: &Ctl) -> impl IntoElement {
 fn terminal_view(ctl: &Ctl) -> impl IntoElement {
     let c = ctl.clone();
     let c_resize = ctl.clone();
-    view().flex_1().px(px(8.0)).pb(px(8.0)).child(
-        terminal()
-            .component_ref(&ctl.term)
-            .size_full()
-            .font_size(px(13.0))
-            .on_data(move |d: &SharedString| {
-                if let Some(t) = c.services.borrow().term.clone() {
-                    let _ = t.write(d.as_bytes());
-                }
+    let c_retry = ctl.clone();
+    let model = ctl.model;
+    let term_err = computed(move || model.with(|m| m.term_error.clone()));
+    view()
+        .flex_1()
+        .min_h(px(0.0))
+        .flex_col()
+        .px(px(8.0))
+        .pb(px(8.0))
+        .child(dynamic(move || {
+            let err = term_err.get();
+            let c_retry = c_retry.clone();
+            untracked(move || {
+                err.map(|msg| {
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .px(px(10.0))
+                        .py(px(6.0))
+                        .mb(px(6.0))
+                        .rounded(px(4.0))
+                        .border_1()
+                        .border_color(move || theme().destructive)
+                        .bg(move || theme().muted)
+                        .child(
+                            text(msg)
+                                .flex_1()
+                                .text_size(px(12.5))
+                                .text_color(move || theme().destructive),
+                        )
+                        .child(btn("重试", BtnKind::Tonal, move || c_retry.restart_terminal()))
+                })
             })
-            .on_resize(move |ev: &TerminalEvent| {
-                if let (TerminalEvent::Resize(cols, rows), Some(t)) = (ev, c_resize.services.borrow().term.clone()) {
-                    t.resize(*cols as u16, *rows as u16);
-                }
-            }),
-    )
+        }))
+        .child(
+            view().flex_1().min_h(px(0.0)).child(
+                terminal()
+                    .component_ref(&ctl.term)
+                    .size_full()
+                    .font_size(px(13.0))
+                    .on_data(move |d: &SharedString| {
+                        if let Some(t) = c.services.borrow().term.clone() {
+                            let _ = t.write(d.as_bytes());
+                        }
+                    })
+                    .on_resize(move |ev: &TerminalEvent| {
+                        if let (TerminalEvent::Resize(cols, rows), Some(t)) = (ev, c_resize.services.borrow().term.clone()) {
+                            t.resize(*cols as u16, *rows as u16);
+                        }
+                    }),
+            ),
+        )
 }
 
 fn debug_console(ctl: &Ctl) -> impl IntoElement {
